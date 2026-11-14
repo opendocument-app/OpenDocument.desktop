@@ -8,6 +8,12 @@ Before a release, a pull request changes that heading to the version.
 
 ## Unreleased
 
+- Text documents show their page headers and footers, and number headings and
+  lists as LibreOffice does.
+- Shapes and slides show their gradients, patterns, background pictures, shadows
+  and Fontwork text.
+- Slides no longer show "Click to edit" placeholders from their master.
+
 ## 0.1.0
 
 - The first version of OpenDocument Reader for Windows, macOS and Linux. It opens
