@@ -34,6 +34,12 @@
   /* The row and column edits of a sheet, in the names `odr.editing` takes. */
   var STRUCTURE = ['insertRows', 'deleteRows', 'insertColumns', 'deleteColumns'];
 
+  /** Whether the page takes a gesture of `odr.editing`, by its name.
+      @param {string} gesture */
+  function supports(gesture) {
+    return editing && typeof editing.supports === 'function' ? editing.supports(gesture) === true : false;
+  }
+
   /** @param {Record<string, unknown>} message */
   function post(message) {
     message.odrViewer = true;
@@ -81,6 +87,9 @@
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
   }
+
+  // A press in the document closes what the window has open over it, such as the palette.
+  document.addEventListener('pointerdown', function () { post({ type: 'press' }); }, true);
 
   /*
     Escape leaves whatever mode the pen turned on, unless something in the
@@ -167,6 +176,42 @@
     post({ type: 'tool', armed: annotation.getTool() });
   }
 
+  /*
+    Core takes the slide the caret is in, or else the current one. A move needs
+    the number of that slide here, because core counts where it goes from the
+    start and the buttons go one up or down.
+  */
+  function slides() {
+    return Array.prototype.slice.call(document.querySelectorAll('.odr-pages > [data-odr-page]'));
+  }
+  function currentSlide() {
+    var all = slides();
+    var selection = window.getSelection();
+    if (selection && selection.rangeCount) {
+      var node = selection.getRangeAt(0).startContainer;
+      var element = node.nodeType === 1 ? /** @type {Element} */ (node) : node.parentElement;
+      var page = element && element.closest('[data-odr-page]');
+      var at = page ? all.indexOf(page) : -1;
+      if (at >= 0) return at;
+    }
+    var current = typeof odr.getPage === 'function' ? Number(odr.getPage()) : 0;
+    return Math.max(0, Math.min(all.length - 1, current || 0));
+  }
+
+  /** @param {string} call @param {number} layout @param {number} step */
+  function slideCall(call, layout, step) {
+    if (!editing) return;
+    if (call === 'insertSlide') editing.insertSlide({ layout: layout });
+    else if (call === 'insertTextBox') editing.insertTextBox({});
+    else if (call === 'removeSlide') editing.removeSlide({});
+    else if (call === 'moveSlide') {
+      var at = currentSlide();
+      var to = at + step;
+      // Past either end is no move, and no refusal either.
+      if (to >= 0 && to < slides().length) editing.moveSlide({ page: at, index: to });
+    }
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent) return;
     var m = event.data;
@@ -195,7 +240,8 @@
         }
         break;
       case 'redo':
-        if (editing) editing.redo();
+        if (annotation) annotation.redo();
+        else if (editing) editing.redo();
         break;
       case 'format':
         if (editing) editing.format(m.style);
@@ -207,6 +253,16 @@
         // Only the four row and column calls. The page refuses a call that
         // the open document does not have, so a text document says why.
         if (editing && STRUCTURE.indexOf(m.call) >= 0) editing[m.call](m.where || undefined);
+        break;
+      case 'slide':
+        slideCall(String(m.call), Number(m.layout) || 0, Number(m.step) || 0);
+        break;
+      case 'getColors':
+        // The colours the document states, for the palette.
+        post({
+          type: 'colors',
+          colors: editing && typeof editing.documentColors === 'function' ? editing.documentColors() : [],
+        });
         break;
       case 'getOperations':
         post({ type: 'operations', id: m.id, payload: editing ? editing.getOperations() : null });
@@ -234,6 +290,9 @@
     // A csv states no style, so its cells take no format.
     sheetStyles: document.body.getAttribute('data-odr-sheet-styles') !== 'false',
     annotatable: !!annotation,
+    // The layouts a new slide starts from, and whether a text box can be added.
+    slideLayouts: editing && typeof editing.slideLayouts === 'function' ? editing.slideLayouts() : [],
+    textBoxes: supports('insertTextBox'),
     searchable: typeof odr.search === 'function',
     // The canvas the renderer painted on the body, for the frame to wear on
     // the overscroll; see the viewer.

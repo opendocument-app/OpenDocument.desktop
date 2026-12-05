@@ -44,6 +44,31 @@ const APP_NAME = 'OpenDocument Reader';
    `odr-new:ods`. No file path starts with it. */
 const NEW_PREFIX = 'odr-new:';
 
+/*
+  The apps' forty colours: eight hues, each from very light to very dark, laid
+  out a hue to a column. Named as the apps read them out.
+*/
+const PALETTE = (() => {
+  const hues: [string, string[]][] = [
+    ['gray', ['#ffffff', '#bdbdbd', '#757575', '#424242', '#000000']],
+    ['red', ['#ffcdd2', '#ef9a9a', '#e53935', '#c62828', '#7f0000']],
+    ['orange', ['#ffe0b2', '#ffb74d', '#fb8c00', '#ef6c00', '#8a3800']],
+    ['yellow', ['#fff59d', '#ffee58', '#ffeb3b', '#c0a600', '#756500']],
+    ['green', ['#c5e1a5', '#a5d6a7', '#43a047', '#2e7d32', '#145218']],
+    ['blue', ['#b3e5fc', '#90caf9', '#1e88e5', '#1565c0', '#0d3773']],
+    ['purple', ['#e1bee7', '#ce93d8', '#8e24aa', '#6a1b9a', '#38006b']],
+    ['pink', ['#f8bbd0', '#f48fb1', '#d81b60', '#ad1457', '#6a0032']],
+  ];
+  const shades = ['Very light ', 'Light ', '', 'Dark ', 'Very dark '];
+  const name = (hue: string, shade: number, hex: string) =>
+    hex === '#ffffff'
+      ? 'White'
+      : hex === '#000000'
+        ? 'Black'
+        : `${shades[shade]}${shade === 2 ? hue[0].toUpperCase() + hue.slice(1) : hue}`;
+  return shades.flatMap((_, shade) => hues.map(([hue, hexes]) => ({ hex: hexes[shade], name: name(hue, shade, hexes[shade]) })));
+})();
+
 /* The width of a line that the Draw tool makes. */
 const INK_WIDTH = 2;
 
@@ -165,27 +190,37 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const saveBtn = find<HTMLButtonElement>('save');
   const printBtn = find<HTMLButtonElement>('print');
   const tools = find('tools');
-  const toolsHint = find('tools-hint');
+  const backBtn = find<HTMLButtonElement>('back');
+  const groupBtns = all<HTMLButtonElement>('group');
+  const groupedEls = all('in');
+  const wideEls = all('wide');
   const formatGroup = find('format');
   const styleBtns = all<HTMLButtonElement>('style');
   const highlightBtn = find<HTMLButtonElement>('highlight');
+  const textColorBtn = find<HTMLButtonElement>('text-color');
   const colorInput = find<HTMLInputElement>('color');
   const colorBar = find('color-bar');
   const highlightColorInput = find<HTMLInputElement>('highlight-color');
   const highlightBar = find('highlight-bar');
-  const highlightPick = find('highlight-pick');
   const fillBtn = find<HTMLButtonElement>('fill');
-  const fillPick = find('fill-pick');
   const fillColorInput = find<HTMLInputElement>('fill-color');
   const fillBar = find('fill-bar');
+  const paletteOpenBtns = all<HTMLButtonElement>('palette-open');
+  const palette = find('palette');
   const alignBtns = all<HTMLButtonElement>('align');
   const structureGroup = find('structure');
   const structureBtns = all<HTMLButtonElement>('structure-call');
   const sizeSelect = find<HTMLSelectElement>('size');
+  const sizeStepBtns = all<HTMLButtonElement>('size-step');
+  const slidesGroup = find('slides');
+  const slideOnly = all('slide-only');
+  const slideBtns = all<HTMLButtonElement>('slide-call');
+  const layoutSelect = find<HTMLSelectElement>('layout');
   const markGroup = find('mark');
   const toolBtns = all<HTMLButtonElement>('tool');
   const toolColors = all<HTMLInputElement>('tool-color');
   const toolBars = all('tool-bar');
+  const history = find('history');
   const undoBtn = find<HTMLButtonElement>('undo');
   const redoBtn = find<HTMLButtonElement>('redo');
   const findOpenBtn = find<HTMLButtonElement>('find-open');
@@ -227,6 +262,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let savedMarks = 0;
   let currentZoom = 1;
   let canFind = false;
+  /** The layouts a new slide starts from; a presentation has some. */
+  let slideLayouts: string[] = [];
+  let textBoxes = false;
 
   let passwordAnswer: ((password: string | null) => void) | null = null;
   let encrypted = false;
@@ -436,7 +474,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       : modeOn
         ? 'Stop editing'
         : 'Edit this document';
-    penBtn.title = penLabel;
+    // what to do with the frame, where the strip has no room to say it
+    penBtn.title = modeOn ? `${penLabel}. ${editHint()}` : penLabel;
     penBtn.setAttribute('aria-label', penLabel);
     penBtn.setAttribute('aria-pressed', String(modeOn));
     penBtn.classList.toggle('bg-primary', modeOn);
@@ -450,44 +489,133 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     saveBtn.disabled = !(dirty() || (source !== null && source.path === null));
 
     tools.hidden = !modeOn;
+    history.hidden = !modeOn;
+    if (!modeOn) closePalette();
     formatGroup.hidden = !canFormat;
+    // a sheet's fill takes the highlight's place
     highlightBtn.hidden = sheet;
-    highlightPick.hidden = sheet;
     fillBtn.hidden = !sheet;
-    fillPick.hidden = !sheet;
+    for (const b of paletteOpenBtns) b.hidden = b.dataset.viewerPaletteOpen === (sheet ? 'highlight' : 'fill');
     for (const b of alignBtns) b.hidden = sheet && b.dataset.viewerAlign === 'justify';
     structureGroup.hidden = !(canEdit && sheet);
+    slidesGroup.hidden = !(canEdit && (slideLayouts.length > 0 || textBoxes));
+    for (const el of slideOnly) el.hidden = slideLayouts.length === 0;
     markGroup.hidden = !canMark;
     undoBtn.disabled = canMark ? marks === 0 : !canUndo;
-    redoBtn.hidden = canMark;
     redoBtn.disabled = !canRedo;
     for (const b of toolBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armedTool));
-    toolsHint.textContent = canMark
+    layoutStrip();
+    paintTitle();
+  }
+
+  /* What to do with the frame below while the pen is down. */
+  function editHint() {
+    return canMark
       ? 'Select text, then a tool, to mark it once. A pressed tool marks every selection; Draw draws on the page.'
       : sheet
         ? canFormat
           ? 'Type a value or a formula such as =SUM(B2:B4) into a cell. Drag over cells, or click a header, to format them or to add and remove rows and columns.'
           : 'Type into a cell; Enter keeps the value, Escape drops it. Click a header to add and remove rows and columns. A csv has no styles.'
-        : canFormat
-          ? 'Type into the document. Select some text for the buttons, or use the keyboard shortcuts for bold, italic and underline.'
-          : 'Type into the file. It is plain text, so it saves as UTF-8 with no styles.';
-    paintTitle();
+        : slideLayouts.length
+          ? 'Click into an outlined text box to type. The slide buttons act on the slide the caret is in, or else the one at the top.'
+          : textBoxes
+            ? 'Click into an outlined text box to type, or add one to the page.'
+            : canFormat
+              ? 'Type into the document. Select some text for the buttons, or use the keyboard shortcuts for bold, italic and underline.'
+              : 'Type into the file. It is plain text, so it saves as UTF-8 with no styles.';
+  }
+
+  /*
+    The strip in one row, every group opened out, where it fits. Where it does
+    not, it is the phone's: the quick tools and a button per group, and a group
+    button swaps the row for that group's tools and a way back.
+  */
+  let narrow = false;
+  let openGroup: string | null = null;
+
+  function layoutStrip() {
+    const apply = () => {
+      const groups = new Set<string>();
+      for (const el of groupedEls) {
+        const group = el.dataset.viewerIn ?? '';
+        const shown = !narrow || (openGroup === null ? group === 'quick' : group === openGroup);
+        el.style.display = shown ? '' : 'none';
+        if (!el.closest('[hidden]')) groups.add(group);
+      }
+      for (const el of wideEls) el.style.display = narrow ? 'none' : '';
+      for (const b of groupBtns) {
+        b.hidden = !(narrow && openGroup === null && groups.has(b.dataset.viewerGroup ?? ''));
+      }
+      backBtn.hidden = !(narrow && openGroup !== null);
+    };
+    if (tools.hidden) return;
+    narrow = false;
+    apply();
+    narrow = tools.scrollWidth > tools.clientWidth + 1;
+    if (!narrow) openGroup = null;
+    apply();
+  }
+
+  function openStripGroup(group: string | null, fromKeyboard: boolean) {
+    const from = openGroup;
+    openGroup = group;
+    layoutStrip();
+    if (fromKeyboard) {
+      (group === null
+        ? [...groupBtns].find((b) => b.dataset.viewerGroup === from)
+        : backBtn
+      )?.focus();
+    }
+  }
+
+  /* The layouts of the open presentation, in the order `insertSlide` counts
+     them. The one picked stays picked while the document is open; a new one
+     starts on Title and Content, where it has one. */
+  function paintLayouts() {
+    const picked = layoutSelect.value;
+    layoutSelect.replaceChildren(
+      ...slideLayouts.map((name, i) => {
+        const option = document.createElement('option');
+        option.value = String(i);
+        option.textContent = name;
+        return option;
+      }),
+    );
+    const fallback = Math.max(0, slideLayouts.indexOf('Title and Content'));
+    layoutSelect.value = picked && Number(picked) < slideLayouts.length ? picked : String(fallback);
   }
 
   function paintSelection(style: Record<string, unknown>) {
     for (const b of styleBtns) b.setAttribute('aria-pressed', String(style[b.dataset.viewerStyle ?? ''] === true));
+    // the bars keep the colour picked last, which a press applies, as in the apps
     highlightBtn.setAttribute('aria-pressed', String(typeof style.highlight === 'string'));
-    if (typeof style.color === 'string' && /^#[0-9a-f]{6}$/i.test(style.color)) colorInput.value = style.color;
-    if (typeof style.highlight === 'string' && /^#[0-9a-f]{6}$/i.test(style.highlight))
-      highlightColorInput.value = style.highlight;
     fillBtn.setAttribute('aria-pressed', String(typeof style.fill === 'string'));
-    if (typeof style.fill === 'string' && /^#[0-9a-f]{6}$/i.test(style.fill)) fillColorInput.value = style.fill;
     for (const b of alignBtns) b.setAttribute('aria-pressed', String(style.align === b.dataset.viewerAlign));
-    paintColor();
-    paintHighlight();
-    paintFill();
     const size = typeof style.size === 'string' ? style.size : '';
     sizeSelect.value = [...sizeSelect.options].some((o) => o.value === size) ? size : '';
+    selectedSize = parseFloat(size) || null;
+    paintSizeSteps();
+  }
+
+  /* A step is there while the selection has one size and a next one that way. */
+  function paintSizeSteps() {
+    for (const b of sizeStepBtns) b.disabled = nextSize(Number(b.dataset.viewerSizeStep)) === undefined;
+  }
+
+  /** The size the selection has, in points; none where its runs differ. */
+  let selectedSize: number | null = null;
+
+  /** The next of the select's sizes above or below the selection's. */
+  function nextSize(step: number) {
+    const current = selectedSize;
+    if (current === null) return undefined;
+    const sizes = [...sizeSelect.options].map((o) => parseFloat(o.value)).filter((n) => n > 0);
+    return step > 0 ? sizes.find((n) => n > current) : sizes.findLast((n) => n < current);
+  }
+
+  function stepSize(step: number) {
+    const next = nextSize(step);
+    if (next) send({ type: 'format', style: { size: `${next}pt` } });
   }
 
   function setMode(on: boolean) {
@@ -609,6 +737,13 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     savedMarks = 0;
     armedTool = null;
     canFind = false;
+    openGroup = null;
+    selectedSize = null;
+    paintSizeSteps();
+    slideLayouts = [];
+    textBoxes = false;
+    layoutSelect.replaceChildren();
+    closePalette();
     views = [];
     viewIndex = 0;
     showFind(false);
@@ -712,6 +847,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         canFormat = canEdit && !plainText && !(sheet && m.sheetStyles === false);
         canMark = canMark && m.annotatable === true;
         canFind = m.searchable === true;
+        slideLayouts = Array.isArray(m.slideLayouts) ? m.slideLayouts.map(String) : [];
+        textBoxes = m.textBoxes === true;
+        paintLayouts();
         if (canFind && !findStrip.hidden && findText.value) send({ type: 'search', text: findText.value, step: 0 });
         else if (!canFind) showFind(false);
         paintZoom(m.zoom);
@@ -728,8 +866,15 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         armedTool = typeof m.armed === 'string' ? m.armed : null;
         paintChrome();
         break;
+      case 'colors':
+        showPageColours(m.colors);
+        break;
+      case 'press':
+        closePalette();
+        break;
       case 'escape':
-        if (!findStrip.hidden) showFind(false);
+        if (!palette.hidden) closePalette();
+        else if (!findStrip.hidden) showFind(false);
         else if (modeOn) setMode(false);
         break;
       case 'find':
@@ -786,6 +931,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         break;
       case 'annotationChange':
         marks = Number(detail?.count) || 0;
+        canRedo = detail?.canRedo === true;
         paintChrome();
         break;
       case 'error':
@@ -1154,18 +1300,25 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   /* A button in the strip must not take the focus from the frame, where the
      selection is. */
   const keepFocus = (e: Event) => e.preventDefault();
-  for (const b of [...styleBtns, highlightBtn, fillBtn, ...alignBtns, ...structureBtns, ...toolBtns, undoBtn, redoBtn]) {
+  for (const b of [
+    ...styleBtns,
+    highlightBtn,
+    fillBtn,
+    textColorBtn,
+    ...paletteOpenBtns,
+    ...sizeStepBtns,
+    ...groupBtns,
+    backBtn,
+    ...alignBtns,
+    ...structureBtns,
+    ...slideBtns,
+    ...toolBtns,
+    undoBtn,
+    redoBtn,
+  ]) {
     b.addEventListener('mousedown', keepFocus);
   }
   for (const b of styleBtns) b.addEventListener('click', () => send({ type: 'toggle', property: b.dataset.viewerStyle }));
-  highlightBtn.addEventListener('click', () => {
-    const on = highlightBtn.getAttribute('aria-pressed') === 'true';
-    send({ type: 'format', style: { highlight: on ? null : highlightColorInput.value } });
-  });
-  fillBtn.addEventListener('click', () => {
-    const on = fillBtn.getAttribute('aria-pressed') === 'true';
-    send({ type: 'format', style: { fill: on ? null : fillColorInput.value } });
-  });
   for (const b of alignBtns) {
     b.addEventListener('click', () => {
       const off = sheet && b.getAttribute('aria-pressed') === 'true';
@@ -1177,9 +1330,25 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       send({ type: 'structure', call: b.dataset.viewerStructureCall, where: b.dataset.viewerStructureWhere }),
     );
   }
+  for (const b of slideBtns) {
+    b.addEventListener('click', () =>
+      send({
+        type: 'slide',
+        call: b.dataset.viewerSlideCall,
+        layout: Number(layoutSelect.value) || 0,
+        step: Number(b.dataset.viewerSlideStep) || 0,
+      }),
+    );
+  }
   sizeSelect.addEventListener('change', () => {
     if (sizeSelect.value) send({ type: 'format', style: { size: sizeSelect.value } });
   });
+  for (const b of sizeStepBtns) b.addEventListener('click', () => stepSize(Number(b.dataset.viewerSizeStep)));
+  for (const b of groupBtns) {
+    b.addEventListener('click', (e) => openStripGroup(b.dataset.viewerGroup ?? null, e.detail === 0));
+  }
+  backBtn.addEventListener('click', (e) => openStripGroup(null, e.detail === 0));
+  new ResizeObserver(() => layoutStrip()).observe(tools);
   for (const b of toolBtns) b.addEventListener('click', () => sendTool(b.dataset.viewerTool ?? 'highlight'));
 
   /* A colour control: a picker over a bar in its colour. See the website
@@ -1216,13 +1385,187 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     return paint;
   }
 
-  const paintColor = colourControl(colorInput, colorBar, () => send({ type: 'format', style: { color: colorInput.value } }));
-  const paintHighlight = colourControl(highlightColorInput, highlightBar, () =>
-    send({ type: 'format', style: { highlight: highlightColorInput.value } }),
-  );
-  const paintFill = colourControl(fillColorInput, fillBar, () =>
-    send({ type: 'format', style: { fill: fillColorInput.value } }),
-  );
+  /*
+    The colour tools of a document. A press puts the colour of the tool's bar
+    on the selection, or the word at the caret; the highlight and the fill
+    take theirs off again where the selection has them. The arrow opens the
+    palette, whose Other color... is the browser's picker in the input.
+  */
+  const colourTools = {
+    color: { input: colorInput, bar: colorBar, none: null },
+    highlight: { input: highlightColorInput, bar: highlightBar, none: 'No highlight' },
+    fill: { input: fillColorInput, bar: fillBar, none: 'No fill' },
+  } as const;
+  type ColourTool = keyof typeof colourTools;
+
+  const paintBars = () => {
+    for (const { input, bar } of Object.values(colourTools)) bar.style.background = input.value;
+  };
+  paintBars();
+
+  function applyColour(tool: ColourTool, hex: string | null) {
+    if (hex) {
+      colourTools[tool].input.value = hex;
+      rememberColour(hex);
+      paintBars();
+    }
+    send({ type: 'format', style: { [tool]: hex } });
+  }
+
+  textColorBtn.addEventListener('click', () => applyColour('color', colorInput.value));
+  // the highlight and the fill come off where the selection has them
+  for (const [b, tool] of [
+    [highlightBtn, 'highlight'],
+    [fillBtn, 'fill'],
+  ] as const) {
+    b.addEventListener('click', () =>
+      applyColour(tool, b.getAttribute('aria-pressed') === 'true' ? null : colourTools[tool].input.value),
+    );
+  }
+  for (const [tool, { input }] of Object.entries(colourTools)) {
+    input.addEventListener('change', () => applyColour(tool as ColourTool, input.value));
+  }
+  for (const b of paletteOpenBtns) {
+    b.addEventListener('click', (e) => openPalette(b.dataset.viewerPaletteOpen as ColourTool, b, e.detail === 0));
+  }
+
+  const RECENT_KEY = 'odr-recent-colors';
+
+  function recentColours(): string[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+      return Array.isArray(saved) ? saved.filter((c) => /^#[0-9a-f]{6}$/.test(c)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberColour(hex: string) {
+    const colour = hex.toLowerCase();
+    const recent = [colour, ...recentColours().filter((c) => c !== colour)].slice(0, 8);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+    } catch {
+      // a browser that keeps nothing keeps no recent colours
+    }
+  }
+
+  /*
+    The palette under the arrow of `tool`: the colours picked last, the
+    colours the page states once it has listed them, the apps' forty, no
+    colour where the tool can take it off, and the browser's picker.
+  */
+  let paletteTool: ColourTool | null = null;
+
+  /** The arrow that opened the palette, which the keyboard goes back to. */
+  let paletteOpener: HTMLElement | null = null;
+
+  function openPalette(tool: ColourTool, from: HTMLElement, fromKeyboard: boolean) {
+    if (paletteTool === tool && !palette.hidden) {
+      closePalette();
+      return;
+    }
+    paletteTool = tool;
+    const row = (label: string, pick: () => void) => {
+      const b = paletteButton(
+        'block w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-container',
+        pick,
+      );
+      b.textContent = label;
+      return b;
+    };
+    const recent = recentColours();
+    const none = colourTools[tool].none;
+    palette.replaceChildren(
+      ...(recent.length ? [paletteSection('Recent colors', recent.map((hex) => ({ hex, name: hex })))] : []),
+      paletteSection('Colors', PALETTE),
+      ...(none ? [row(none, () => pickColour(null))] : []),
+      row('Other color…', () => {
+        closePalette();
+        const input = colourTools[tool].input;
+        if (typeof input.showPicker === 'function') input.showPicker();
+        else input.click();
+      }),
+    );
+    const at = from.getBoundingClientRect();
+    palette.hidden = false;
+    palette.style.top = `${at.bottom + 4}px`;
+    palette.style.left = `${Math.max(8, Math.min(at.left - 8, window.innerWidth - palette.offsetWidth - 8))}px`;
+    for (const b of paletteOpenBtns) b.setAttribute('aria-expanded', String(b === from));
+    paletteOpener = from;
+    if (fromKeyboard) palette.querySelector('button')?.focus();
+    send({ type: 'getColors' });
+  }
+
+  /* The page's own colours, between the recent ones and the forty. */
+  function showPageColours(colours: unknown) {
+    if (palette.hidden || !Array.isArray(colours)) return;
+    const seen = new Set<string>();
+    const hexes = colours
+      .map((c) => String(c).toLowerCase())
+      .filter((c) => /^#[0-9a-f]{6}$/.test(c) && !seen.has(c) && seen.add(c))
+      .slice(0, 32);
+    if (!hexes.length || palette.querySelector('[data-palette-section="Colors on this page"]')) return;
+    palette
+      .querySelector('[data-palette-section="Colors"]')
+      ?.before(paletteSection('Colors on this page', hexes.map((hex) => ({ hex, name: hex }))));
+  }
+
+  function paletteSection(title: string, colours: { hex: string; name: string }[]) {
+    const box = document.createElement('div');
+    box.dataset.paletteSection = title;
+    const heading = document.createElement('p');
+    heading.textContent = title;
+    heading.className = 'mb-1.5 text-xs text-on-surface-variant';
+    const grid = document.createElement('div');
+    grid.className = 'mb-3 grid grid-cols-8 gap-1';
+    for (const { hex, name } of colours) {
+      const swatch = paletteButton('h-7 w-7 rounded-full border border-outline-variant', () => pickColour(hex));
+      swatch.style.background = hex;
+      swatch.title = name;
+      swatch.setAttribute('aria-label', name);
+      grid.append(swatch);
+    }
+    box.append(heading, grid);
+    return box;
+  }
+
+  function paletteButton(className: string, pick: () => void) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = className;
+    b.addEventListener('mousedown', keepFocus);
+    b.addEventListener('click', pick);
+    return b;
+  }
+
+  function pickColour(hex: string | null) {
+    const tool = paletteTool;
+    closePalette();
+    if (tool) applyColour(tool, hex);
+  }
+
+  function closePalette() {
+    if (palette.hidden) return;
+    const hadFocus = palette.contains(document.activeElement);
+    palette.hidden = true;
+    paletteTool = null;
+    for (const b of paletteOpenBtns) b.setAttribute('aria-expanded', 'false');
+    if (hadFocus) paletteOpener?.focus();
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    const target = e.target as Node;
+    if (!palette.hidden && !palette.contains(target) && ![...paletteOpenBtns].some((b) => b.contains(target))) {
+      closePalette();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !palette.hidden) closePalette();
+  });
+  // a click into the document is the frame's, which reports it as `press`; and the palette
+  // stays where it opened, so a scroll closes it
+  window.addEventListener('scroll', () => closePalette(), { capture: true, passive: true });
   for (const input of toolColors) {
     const tool = input.dataset.viewerToolColor ?? '';
     const bar = toolBars.find((b) => b.dataset.viewerToolBar === tool);
