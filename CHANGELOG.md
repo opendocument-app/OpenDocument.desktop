@@ -13,6 +13,11 @@ Before a release, a pull request changes that heading to the version.
 - Shapes and slides show their gradients, patterns, background pictures, shadows
   and Fontwork text.
 - Slides no longer show "Click to edit" placeholders from their master.
+- The edit tools come in the apps' order, and close into groups in a narrow
+  window instead of wrapping. One color palette with recent colors and the
+  page's own. Undo and Redo sit next to Save.
+- Presentations get new slide, text box, move and delete slide.
+- Redo brings back a PDF mark that Undo took.
 - Core 7.12.2: more PDF and JPEG files are recognized, Cyrillic text in some PDFs
   no longer goes missing, and an ODS sheet shows its empty grid.
 

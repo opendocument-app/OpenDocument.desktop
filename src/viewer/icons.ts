@@ -26,6 +26,12 @@ export const ICONS = {
   columnLeft: 'M14 3h6v18h-6zM3 12h7M6.5 8.5v7',
   columnRight: 'M4 3h6v18H4zM14 12h7M17.5 8.5v7',
   columnDelete: 'M8 3h8v18H8zM10 10l4 4M14 10l-4 4',
+  slideAdd: 'M3 5h14v10H3zM20 15v6M17 18h6',
+  slideDelete: 'M3 5h18v12H3zM9 8l6 6M15 8l-6 6',
+  textBox: 'M3 5h18v14H3zM8 9h8M12 9v7',
+  // A table, and a slide on its stand: the group buttons of a narrow strip.
+  table: 'M3 4h18v16H3zM3 10h18M3 15h18M9 4v16',
+  slide: 'M3 4h18v12H3zM12 16v4M8 20h8',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
   file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5',
 } as const;
