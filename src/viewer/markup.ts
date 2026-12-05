@@ -134,12 +134,12 @@ function bar() {
     <span data-viewer-wide class="${divider}"></span>
     <button data-viewer-in="text" data-viewer-style="strikethrough" type="button" title="Strikethrough" aria-pressed="false" class="${tool}"><span class="line-through">S</span></button>
     <span data-viewer-in="text" class="ml-1 flex items-center">
-      <button data-viewer-wide data-viewer-size-step="-1" type="button" title="Smaller text" aria-label="Smaller text" class="${tool}">&minus;</button>
+      <button data-viewer-wide data-viewer-size-step="-1" disabled type="button" title="Smaller text" aria-label="Smaller text" class="${tool}">&minus;</button>
       <select data-viewer-size title="Text size" aria-label="Text size" class="h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs tabular-nums text-on-surface-variant transition-colors hover:bg-surface">
         <option value="">&ndash;</option>
         ${sizes.map((s) => `<option value="${s}pt" aria-label="${s} pt">${s}</option>`).join('')}
       </select>
-      <button data-viewer-wide data-viewer-size-step="1" type="button" title="Larger text" aria-label="Larger text" class="${tool}">+</button>
+      <button data-viewer-wide data-viewer-size-step="1" disabled type="button" title="Larger text" aria-label="Larger text" class="${tool}">+</button>
     </span>
     <span data-viewer-in="text" class="ml-1 flex items-center gap-0.5">
       ${aligns
