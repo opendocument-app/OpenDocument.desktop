@@ -13,6 +13,8 @@ Before a release, a pull request changes that heading to the version.
 - Shapes and slides show their gradients, patterns, background pictures, shadows
   and Fontwork text.
 - Slides no longer show "Click to edit" placeholders from their master.
+- Core 7.12.2: more PDF and JPEG files are recognized, Cyrillic text in some PDFs
+  no longer goes missing, and an ODS sheet shows its empty grid.
 
 ## 0.1.0
 
