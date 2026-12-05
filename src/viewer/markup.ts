@@ -18,6 +18,9 @@ import { icon, logo, type IconName } from './icons';
 const chevron =
   'relative -ml-0.5 flex h-7 w-4 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface';
 const divider = 'mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
+/* The corner mark of a group button. */
+const corner =
+  'absolute bottom-1 right-1 h-1.5 w-1.5 bg-current opacity-60 [clip-path:polygon(100%_0,100%_100%,0_100%)]';
 const round =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-outline transition-colors hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
 const tool =
@@ -123,16 +126,16 @@ function bar() {
       <button data-viewer-palette-open="color" type="button" title="Text colors" aria-label="Text colors" aria-haspopup="dialog" class="${chevron}">${icon('chevron', 'h-3 w-3')}</button>
       <input data-viewer-color type="color" value="#191c1e" tabindex="-1" aria-hidden="true" class="sr-only" />
     </span>
+    <span data-viewer-wide class="${divider}"></span>
     <button data-viewer-in="quick" data-viewer-style="bold" type="button" title="Bold" aria-pressed="false" class="${tool}"><span class="font-bold">B</span></button>
     <button data-viewer-in="quick" data-viewer-style="italic" type="button" title="Italic" aria-pressed="false" class="${tool}"><span class="italic">I</span></button>
     <button data-viewer-in="quick" data-viewer-style="underline" type="button" title="Underline" aria-pressed="false" class="${tool}"><span class="underline">U</span></button>
     <button data-viewer-group="text" hidden type="button" title="More text tools" aria-label="More text tools" class="${tool} relative">
       <span aria-hidden="true">Aa</span>
-      <span aria-hidden="true" class="absolute bottom-1 right-1 h-1.5 w-1.5 bg-current opacity-60 [clip-path:polygon(100%_0,100%_100%,0_100%)]"></span>
+      <span aria-hidden="true" class="${corner}"></span>
     </button>
-
-    <span data-viewer-wide class="${divider}"></span>
     <button data-viewer-in="text" data-viewer-style="strikethrough" type="button" title="Strikethrough" aria-pressed="false" class="${tool}"><span class="line-through">S</span></button>
+    <span data-viewer-wide class="${divider}"></span>
     <span data-viewer-in="text" class="ml-1 flex items-center">
       <button data-viewer-wide data-viewer-size-step="-1" disabled type="button" title="Smaller text" aria-label="Smaller text" class="${tool}">&minus;</button>
       <select data-viewer-size title="Text size" aria-label="Text size" class="h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs tabular-nums text-on-surface-variant transition-colors hover:bg-surface">
@@ -151,8 +154,8 @@ function bar() {
     </span>
   </div>
 
-  <button data-viewer-group="table" hidden type="button" title="Table" aria-label="Table" class="${tool}">${icon('table')}</button>
-  <button data-viewer-group="slide" hidden type="button" title="Slide" aria-label="Slide" class="${tool}">${icon('slide')}</button>
+  <button data-viewer-group="table" hidden type="button" title="Table" aria-label="Table" class="${tool} relative">${icon('table')}<span aria-hidden="true" class="${corner}"></span></button>
+  <button data-viewer-group="slide" hidden type="button" title="Slide" aria-label="Slide" class="${tool} relative">${icon('slide')}<span aria-hidden="true" class="${corner}"></span></button>
 
   <div data-viewer-structure data-viewer-in="table" hidden class="flex shrink-0 items-center gap-0.5">
     <span data-viewer-wide class="${divider}"></span>
@@ -187,8 +190,8 @@ function bar() {
       <button data-viewer-tool="${m.tool}" type="button" title="${m.label}" aria-label="${m.label}" aria-pressed="false" class="${tool}">
         <span aria-hidden="true" class="flex flex-col items-center">${icon(m.icon, 'h-3.5 w-3.5')}<span data-viewer-tool-bar="${m.tool}" class="mt-0.5 h-1 w-4 rounded-sm"></span></span>
       </button>
-      <label title="${m.label} colour" class="${chevron}">
-        <span class="sr-only">${m.label} colour</span>${icon('chevron', 'h-3 w-3')}
+      <label title="${m.label} color" class="${chevron}">
+        <span class="sr-only">${m.label} color</span>${icon('chevron', 'h-3 w-3')}
         <input data-viewer-tool-color="${m.tool}" type="color" value="${m.color}" class="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
       </label>
     </span>`,
