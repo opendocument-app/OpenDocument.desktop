@@ -70,6 +70,7 @@ function bar() {
 <div class="flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2">
   <div data-viewer-open hidden class="flex min-w-0 flex-1 items-center gap-3">
     <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-sheet"></span>
+    <button data-viewer-up hidden type="button" class="${round}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
     <p data-viewer-filename class="min-w-0 flex-1 truncate text-sm font-medium"></p>
 
     <button data-viewer-find-open hidden type="button" title="Search this document" aria-label="Search this document" aria-expanded="false" class="${round}">${icon('search')}</button>

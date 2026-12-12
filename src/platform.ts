@@ -41,14 +41,15 @@ export async function pickFile(extensions: string[]): Promise<string | null> {
   return typeof picked === 'string' ? picked : null;
 }
 
-/** A path to save to. The extension stays the one of the format. */
+/** A path to save to. The extension stays the one of the format; an empty
+    one takes any name. */
 export async function pickSaveTarget(suggested: string, extension: string): Promise<string | null> {
   const picked = await saveDialog({
     defaultPath: suggested,
-    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    filters: extension ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
   });
   if (!picked) return null;
-  return /\.[^./\\]+$/.test(baseName(picked)) ? picked : `${picked}.${extension}`;
+  return !extension || /\.[^./\\]+$/.test(baseName(picked)) ? picked : `${picked}.${extension}`;
 }
 
 export function confirmDiscard(name: string): Promise<boolean> {

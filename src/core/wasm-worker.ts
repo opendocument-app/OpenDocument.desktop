@@ -22,6 +22,7 @@ const DOCUMENT_CALLS = new Set([
   'permissions',
   'listViews',
   'render',
+  'read',
   'edit',
   'recalculate',
   'save',
@@ -77,6 +78,8 @@ self.onmessage = async (event: MessageEvent) => {
     const result = await run(event.data);
     const transfer: Transferable[] = [];
     if (result instanceof Uint8Array) transfer.push(result.buffer as ArrayBuffer);
+    // `read` gives `{bytes, mimeType}`, the bytes in a buffer of their own.
+    else if ((result as any)?.bytes instanceof Uint8Array) transfer.push((result as any).bytes.buffer as ArrayBuffer);
     self.postMessage({ id, ok: true, result }, transfer);
   } catch (e: any) {
     self.postMessage({

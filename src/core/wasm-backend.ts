@@ -4,6 +4,7 @@
 import {
   EngineError,
   type Backend,
+  type Content,
   type EnumTables,
   type FileTypeInfo,
   type HtmlConfig,
@@ -133,6 +134,9 @@ class WasmDocument implements OpenDocument {
   }
   render(index: number) {
     return this.call<any>('render', index);
+  }
+  read(path: string) {
+    return this.call<Content>('read', path);
   }
   edit(operations: string) {
     return this.call<void>('edit', operations);

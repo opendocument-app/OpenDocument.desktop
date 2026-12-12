@@ -6,6 +6,7 @@
   Every call is async, because no engine answers on the main thread.
 */
 import type {
+  Content,
   EnumTables,
   FileTypeInfo,
   HtmlConfig,
@@ -17,6 +18,7 @@ import type {
 } from '@opendocument/odr-core';
 
 export type {
+  Content,
   EnumTables,
   FileTypeInfo,
   HtmlConfig,
@@ -68,6 +70,9 @@ export interface OpenDocument {
   permissions(): Promise<PdfPermissions | null>;
   listViews(): Promise<View[]>;
   render(index: number): Promise<Rendered>;
+  /** A file inside the document by its path, such as an entry of an archive.
+      Throws `FileNotFound` for a path it does not hold. */
+  read(path: string): Promise<Content>;
   /** Applies the operation log of the rendered page, a JSON string. */
   edit(operations: string): Promise<void>;
   recalculate(): Promise<Recalculation>;
