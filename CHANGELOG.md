@@ -8,6 +8,7 @@ Before a release, a pull request changes that heading to the version.
 
 ## Unreleased
 
+- Files inside an archive open and save.
 - Text documents show their page headers and footers, and number headings and
   lists as LibreOffice does.
 - Shapes and slides show their gradients, patterns, background pictures, shadows

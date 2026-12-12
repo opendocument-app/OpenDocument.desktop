@@ -176,6 +176,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const frameHost = find('frame-host');
   const tabsBar = find('tabs');
   const filename = find('filename');
+  const upBtn = find<HTMLButtonElement>('up');
   const resetBtn = find<HTMLButtonElement>('reset');
   const zoomBar = find('zoom');
   const zoomOutBtn = find<HTMLButtonElement>('zoom-out');
@@ -236,6 +237,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let currentDoc: OpenDocument | null = null;
   /** The source of the open document. A save replaces the bytes and the path. */
   let source: Source | null = null;
+  /** Whether the open document is an archive, whose entries open from its list. */
+  let isArchive = false;
+  /** The archives the open document was opened from, the innermost last. */
+  let parents: Source[] = [];
   /** True from the start of an open until a document shows or the panel is back. */
   let busy = false;
 
@@ -752,6 +757,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     void currentDoc?.close();
     currentDoc = null;
     source = null;
+    isArchive = false;
+    parents = [];
+    upBtn.hidden = true;
     frameHost.replaceChildren();
     tabsBar.replaceChildren();
     tabsBar.hidden = true;
@@ -883,6 +891,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       case 'link':
         if (typeof m.href === 'string') platform.openLink(m.href);
         break;
+      case 'entry':
+        if (isArchive && typeof m.path === 'string' && m.path) void openEntry(m.path, m.save === true);
+        break;
       case 'operations':
       case 'annotations': {
         const resolve = asks.get(m.id);
@@ -1010,10 +1021,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
 
   /*
     Opens a source in this window. `knownPassword` is the password from an
-    earlier open of the same file, for a render again.
+    earlier open of the same file, for a render again. `trail` is the archives
+    it comes from, the innermost last.
   */
-  async function open(src: Source, knownPassword: string | null = null) {
+  async function open(src: Source, knownPassword: string | null = null, trail: Source[] = []) {
     teardown();
+    parents = trail;
     busy = true;
     setBusy('Starting the engine…');
 
@@ -1080,6 +1093,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     }
     currentDoc = doc;
     source = src;
+    isArchive = info?.category === enums.FileCategory.archive;
 
     let password: string | null = null;
     if (await doc.isPasswordEncrypted()) {
@@ -1131,6 +1145,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       views = await selectViews(doc);
       if (!views.length) throw new Error('The document has nothing to show.');
       filename.textContent = src.name;
+      const up = parents.at(-1);
+      upBtn.hidden = !up;
+      if (up) {
+        upBtn.title = `Back to ${up.name}`;
+        upBtn.setAttribute('aria-label', upBtn.title);
+      }
       showResult(true);
       await renderView(0);
     } catch (e) {
@@ -1145,15 +1165,62 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     if (src.path) platform.rememberRecent(src.path);
   }
 
-  async function openSafely(src: Source, knownPassword: string | null = null) {
+  async function openSafely(src: Source, knownPassword: string | null = null, trail: Source[] = []) {
     try {
-      await open(src, knownPassword);
+      await open(src, knownPassword, trail);
     } catch (e: any) {
       teardown();
       showResult(false);
       busy = false;
       setIdle(`${src.name} could not be opened`, e?.message ? String(e.message) : 'Something went wrong in the viewer.', true);
     }
+  }
+
+  /*
+    An entry of the open archive, by its path in the archive: opened in this
+    window as the file itself, with the archive one step back, or saved to a
+    file. An entry the engine cannot show stays in the list, so the error
+    panel does not take the way back.
+  */
+  async function openEntry(path: string, save: boolean) {
+    if (!currentDoc || !source) return;
+    const archive = source;
+    const name = path.slice(path.lastIndexOf('/') + 1) || path;
+    let bytes: Uint8Array;
+    try {
+      ({ bytes } = await currentDoc.read(path));
+    } catch (e: any) {
+      showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
+      return;
+    }
+    if (save) {
+      const target = await platform.pickSaveTarget(name, extensionOf(name));
+      if (!target) return;
+      try {
+        await platform.writeFile(target, bytes);
+      } catch (e: any) {
+        showAlert(`${name} could not be saved: ${e?.message ?? e}`);
+      }
+      return;
+    }
+    let detected: number | undefined;
+    try {
+      detected = (await backend.detect(bytes)).at(-1);
+    } catch {
+      detected = undefined;
+    }
+    if (!typeInfo(askedType(name) ?? detected)?.capabilities?.translateHtml) {
+      showAlert(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
+      return;
+    }
+    await openSafely({ bytes, name, path: null }, null, [...parents, archive]);
+  }
+
+  /* Back to the archive the open document came from. */
+  async function openParent() {
+    const up = parents.at(-1);
+    if (!up || !(await mayDiscard())) return;
+    await openSafely(up, null, parents.slice(0, -1));
   }
 
   /* Opens a file here if this window is empty, else in a new window. */
@@ -1243,7 +1310,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     }
     const again = source;
     const password = savePassword;
-    await openSafely(again.bytes ? { ...again, bytes: again.bytes } : again, password);
+    await openSafely(again.bytes ? { ...again, bytes: again.bytes } : again, password, parents);
   }
 
   async function closeDocument() {
@@ -1280,6 +1347,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   });
 
   resetBtn.addEventListener('click', () => void closeDocument());
+  upBtn.addEventListener('click', () => void openParent());
 
   // Files dragged on the window. Tauri gives the paths, so a save can go back
   // to the same file.
@@ -1670,17 +1738,34 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     hasDocument,
     /** Opens the file, waits for the frame, and gives what the window shows. */
     async smoke(path: string, saveTo: string | null, password: string | null): Promise<string> {
-      const ready = new Promise<void>((resolve) => {
-        onReady = resolve;
-      });
-      await openSafely({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, password);
-      if (!currentDoc) throw new Error(trail.join(' > '));
-      await Promise.race([
-        ready,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('the frame did not report')), 30000)),
-      ]);
-      onReady = null;
+      /* Runs `step` and waits for the frame it mounts to report. */
+      const shown = async (step: () => Promise<void>) => {
+        const ready = new Promise<void>((resolve) => {
+          onReady = resolve;
+        });
+        await step();
+        if (!currentDoc) throw new Error(trail.join(' > '));
+        await Promise.race([
+          ready,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('the frame did not report')), 30000)),
+        ]);
+        onReady = null;
+      };
+      await shown(async () => openSafely({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, password));
       const names = views.map((v) => v.name).join('|');
+      // An archive opens its first entry as a click on it does, and goes back.
+      let entry = '';
+      if (isArchive && currentDoc) {
+        const listing = new DOMParser().parseFromString((await currentDoc.render(views[viewIndex].index)).html, 'text/html');
+        const first = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
+        if (!first) throw new Error('the archive lists no entry');
+        const archive = source?.name;
+        await shown(() => openEntry(first, false));
+        if (parents.at(-1)?.name !== archive) throw new Error(`${first} did not open: ${trail.at(-1)}`);
+        entry = ` entry=${source?.name}`;
+        await shown(openParent);
+        if (source?.name !== archive || parents.length) throw new Error('the way back did not reach the archive');
+      }
       let saved = '';
       // Only a document that the window would save. A password-protected
       // file cannot be saved with its password, so the window offers no save.
@@ -1691,7 +1776,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         if (back.length !== bytes.length) throw new Error(`wrote ${bytes.length} bytes, read ${back.length}`);
         saved = ` saved=${bytes.length}B`;
       }
-      return `${source?.name}: views=[${names}] editable=${canEdit} markable=${canMark} searchable=${canFind} engine=${backend.version() || __ODR_VERSION__}${saved}`;
+      return `${source?.name}: views=[${names}] editable=${canEdit} markable=${canMark} searchable=${canFind} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
     },
   };
 }

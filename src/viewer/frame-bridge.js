@@ -31,6 +31,9 @@
   var annotation = odr.annotation || null;
   var root = document.documentElement;
 
+  /* The list of an archive's entries. */
+  var ENTRIES = '.odr-files';
+
   /* The row and column edits of a sheet, in the names `odr.editing` takes. */
   var STRUCTURE = ['insertRows', 'deleteRows', 'insertColumns', 'deleteColumns'];
 
@@ -58,6 +61,7 @@
   var anchors = document.querySelectorAll('a[href^="#"]');
   for (var i = 0; i < anchors.length; ++i) {
     var a = /** @type {HTMLAnchorElement} */ (anchors[i]);
+    if (a.closest(ENTRIES)) continue;
     var href = a.getAttribute('href') || '';
     a.removeAttribute('href');
     a.style.cursor = 'pointer';
@@ -68,12 +72,21 @@
     The sandbox has no `allow-popups`, so an external link does nothing by
     itself. The app opens it in the browser of the system. The app checks the
     scheme again.
+
+    An archive lists each entry as a link to its path in the archive, and the
+    entry's ↓ link carries `download`. That path is no url, so the app reads
+    the entry out of the archive instead.
   */
   document.addEventListener('click', function (event) {
     var target = /** @type {Element | null} */ (event.target);
     var link = target && target.closest ? target.closest('a[href]') : null;
     if (!link) return;
     var url = link.getAttribute('href') || '';
+    if (link.closest(ENTRIES)) {
+      event.preventDefault();
+      post({ type: 'entry', path: url, save: link.hasAttribute('download') });
+      return;
+    }
     if (!/^(https?|mailto):/i.test(url)) return;
     event.preventDefault();
     post({ type: 'link', href: url });
