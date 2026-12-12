@@ -99,6 +99,20 @@ function rgbOf(hex: string): number[] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+/*
+  An archive entry the listing carries inline, as a base64 `data:` url. The
+  listing does so for an entry whose path has no place beside it, such as one
+  that climbs out with `..`.
+*/
+function inlineEntry(url: string): Uint8Array {
+  const match = /^data:[^,]*;base64,(.*)$/s.exec(url);
+  if (!match) throw new Error('The entry is not readable.');
+  const binary = atob(match[1]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function extensionOf(name: string) {
   const dot = name.lastIndexOf('.');
   return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
@@ -241,6 +255,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let isArchive = false;
   /** The archives the open document was opened from, the innermost last. */
   let parents: Source[] = [];
+  /** True while an entry of the archive is read or saved. */
+  let readingEntry = false;
   /** True from the start of an open until a document shows or the panel is back. */
   let busy = false;
 
@@ -892,7 +908,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         if (typeof m.href === 'string') platform.openLink(m.href);
         break;
       case 'entry':
-        if (isArchive && typeof m.path === 'string' && m.path) void openEntry(m.path, m.save === true);
+        if (isArchive && typeof m.path === 'string' && m.path) {
+          void openEntry(m.path, m.save === true, typeof m.name === 'string' ? m.name : '');
+        }
         break;
       case 'operations':
       case 'annotations': {
@@ -1182,36 +1200,46 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     file. An entry the engine cannot show stays in the list, so the error
     panel does not take the way back.
   */
-  async function openEntry(path: string, save: boolean) {
-    if (!currentDoc || !source) return;
+  async function openEntry(path: string, save: boolean, label: string) {
+    const doc = currentDoc;
     const archive = source;
-    const name = path.slice(path.lastIndexOf('/') + 1) || path;
+    // One at a time: a double click is two clicks.
+    if (!doc || !archive || readingEntry) return;
+    const inline = path.startsWith('data:');
+    const name = inline ? label || 'download' : path.slice(path.lastIndexOf('/') + 1) || path;
     let bytes: Uint8Array;
+    readingEntry = true;
     try {
-      ({ bytes } = await currentDoc.read(path));
-    } catch (e: any) {
-      showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
-      return;
-    }
-    if (save) {
-      const target = await platform.pickSaveTarget(name, extensionOf(name));
-      if (!target) return;
       try {
-        await platform.writeFile(target, bytes);
+        bytes = inline ? inlineEntry(path) : (await doc.read(path)).bytes;
       } catch (e: any) {
-        showAlert(`${name} could not be saved: ${e?.message ?? e}`);
+        if (currentDoc === doc) showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
+        return;
       }
-      return;
-    }
-    let detected: number | undefined;
-    try {
-      detected = (await backend.detect(bytes)).at(-1);
-    } catch {
-      detected = undefined;
-    }
-    if (!typeInfo(askedType(name) ?? detected)?.capabilities?.translateHtml) {
-      showAlert(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
-      return;
+      if (save) {
+        const target = await platform.pickSaveTarget(name, extensionOf(name));
+        if (!target) return;
+        try {
+          await platform.writeFile(target, bytes);
+        } catch (e: any) {
+          showAlert(`${name} could not be saved: ${e?.message ?? e}`);
+        }
+        return;
+      }
+      let detected: number | undefined;
+      try {
+        detected = (await backend.detect(bytes)).at(-1);
+      } catch {
+        detected = undefined;
+      }
+      // The archive may have gone while the engine read.
+      if (currentDoc !== doc) return;
+      if (!typeInfo(askedType(name) ?? detected)?.capabilities?.translateHtml) {
+        showAlert(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
+        return;
+      }
+    } finally {
+      readingEntry = false;
     }
     await openSafely({ bytes, name, path: null }, null, [...parents, archive]);
   }
@@ -1760,7 +1788,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         const first = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
         if (!first) throw new Error('the archive lists no entry');
         const archive = source?.name;
-        await shown(() => openEntry(first, false));
+        await shown(() => openEntry(first, false, ''));
         if (parents.at(-1)?.name !== archive) throw new Error(`${first} did not open: ${trail.at(-1)}`);
         entry = ` entry=${source?.name}`;
         await shown(openParent);

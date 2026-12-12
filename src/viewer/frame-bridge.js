@@ -75,7 +75,8 @@
 
     An archive lists each entry as a link to its path in the archive, and the
     entry's ↓ link carries `download`. That path is no url, so the app reads
-    the entry out of the archive instead.
+    the entry out of the archive instead. An entry the listing carries inline
+    has a `data:` url there, and `download` names it.
   */
   document.addEventListener('click', function (event) {
     var target = /** @type {Element | null} */ (event.target);
@@ -84,7 +85,7 @@
     var url = link.getAttribute('href') || '';
     if (link.closest(ENTRIES)) {
       event.preventDefault();
-      post({ type: 'entry', path: url, save: link.hasAttribute('download') });
+      post({ type: 'entry', path: url, save: link.hasAttribute('download'), name: link.getAttribute('download') || '' });
       return;
     }
     if (!/^(https?|mailto):/i.test(url)) return;
