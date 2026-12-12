@@ -20,6 +20,9 @@ Before a release, a pull request changes that heading to the version.
 - Redo brings back a PDF mark that Undo took.
 - Core 7.12.2: more PDF and JPEG files are recognized, Cyrillic text in some PDFs
   no longer goes missing, and an ODS sheet shows its empty grid.
+- Core 7.14.0: RAR, tar and gzip archives open as a list of their files, a screen
+  reader reads a picture's description, old OpenOffice.org documents show all
+  their content, and more damaged PDFs open.
 
 ## 0.1.0
 
