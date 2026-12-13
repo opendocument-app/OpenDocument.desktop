@@ -8,6 +8,8 @@ Before a release, a pull request changes that heading to the version.
 
 ## Unreleased
 
+- A new start screen, as in the web app: make a text document, spreadsheet,
+  presentation or drawing, open a file, or pick a recent one.
 - Files inside an archive open and save.
 - A file in an archive that does not open leaves you on the archive, which says why.
 - A password-protected file in an archive asks for its password.

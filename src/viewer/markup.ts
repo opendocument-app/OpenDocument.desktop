@@ -1,10 +1,11 @@
 /*
   The markup of the window, ported from the viewer of the website
-  (`src/components/viewer/Chrome.astro`, `Panel.astro` and `pages/tryit.astro`).
+  (`src/components/viewer/Chrome.astro`, `AppHome.astro` and `pages/web.astro`).
   The viewer finds every control by its `data-viewer-*` attribute.
 
-  The desktop has no samples. The landing panel shows the recent documents
-  instead, and a document can have one tab for each sheet.
+  The start screen is the web app's one, without samples: its recent
+  documents come from the desktop's own list. A document can have one tab for
+  each sheet.
 
   The strip is the apps' one: the two colours, bold, italic and underline, then
   the groups - strikethrough, size and alignment; the table; the slide - with a
@@ -55,19 +56,135 @@ const marks: { tool: string; label: string; icon: IconName; color: string }[] = 
   { tool: 'ink', label: 'Draw', icon: 'scribble', color: '#1e88e5' },
 ];
 
-/* The types that a new, empty document can have. */
-export const BLANKS: { ext: string; tone: 'text' | 'sheet' }[] = [
-  { ext: 'odt', tone: 'text' },
-  { ext: 'ods', tone: 'sheet' },
-  { ext: 'docx', tone: 'text' },
-  { ext: 'xlsx', tone: 'sheet' },
+/*
+  The new documents of the start screen, by type, as on the web app
+  (`src/components/viewer/AppHome.astro`). Each type has the formats the
+  engine can make for it, the OpenDocument format first. The page of a type
+  makes the first format; the chips under it choose.
+*/
+type Kind = 'text' | 'sheet' | 'slide' | 'draw';
+export const BLANKS: { kind: Kind; label: string; formats: { ext: string; app: string }[] }[] = [
+  {
+    kind: 'text',
+    label: 'Text document',
+    formats: [
+      { ext: 'odt', app: 'OpenDocument' },
+      { ext: 'docx', app: 'Word' },
+    ],
+  },
+  {
+    kind: 'sheet',
+    label: 'Spreadsheet',
+    formats: [
+      { ext: 'ods', app: 'OpenDocument' },
+      { ext: 'xlsx', app: 'Excel' },
+    ],
+  },
+  {
+    kind: 'slide',
+    label: 'Presentation',
+    formats: [
+      { ext: 'odp', app: 'OpenDocument' },
+      { ext: 'pptx', app: 'PowerPoint' },
+    ],
+  },
+  {
+    kind: 'draw',
+    label: 'Drawing',
+    formats: [{ ext: 'odg', app: 'OpenDocument' }],
+  },
 ];
 
-const tones = { text: 'text-brand-text', sheet: 'text-brand-sheet' } as const;
+/* A drawing has no colour of its own in the brand, so it is grey. */
+const band: Record<Kind, string> = {
+  text: 'bg-brand-text',
+  sheet: 'bg-brand-sheet',
+  slide: 'bg-brand-slide',
+  draw: 'bg-on-surface-variant',
+};
+const ink: Record<Kind, string> = {
+  text: 'text-brand-text',
+  sheet: 'text-brand-sheet',
+  slide: 'text-brand-slide',
+  draw: 'text-on-surface-variant',
+};
+
+/* The colour of a file by its kind, as the tiles show it. */
+export function toneOf(name: string) {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (/^(ods|ots|fods|xlsx|xlsm|xltx|xltm|xls|xlt|csv|numbers)$/.test(ext)) return ink.sheet;
+  if (/^(odp|otp|fodp|pptx|pptm|potx|potm|ppsx|ppsm|ppt|pot|pps|key)$/.test(ext)) return ink.slide;
+  if (/^(odg|otg|fodg|pdf|txt|md|markdown)$/.test(ext)) return ink.draw;
+  return ink.text;
+}
+
+/* The page drawn on a tile: lines of text, a grid, two slides, or shapes. */
+function page(kind: Kind) {
+  switch (kind) {
+    case 'text':
+      return `<span class="flex flex-col gap-2 p-[14%]">
+        <span class="h-2 w-1/2 rounded bg-surface-variant"></span>
+        <span class="mt-1 h-1.5 w-full rounded bg-surface-variant/70"></span>
+        <span class="h-1.5 w-full rounded bg-surface-variant/70"></span>
+        <span class="h-1.5 w-4/5 rounded bg-surface-variant/70"></span>
+      </span>`;
+    case 'sheet':
+      return `<span class="grid grid-cols-3 gap-px p-[14%]">${Array.from(
+        { length: 12 },
+        (_, i) => `<span class="h-3 rounded-[2px] ${i < 3 ? 'bg-brand-sheet/25' : 'bg-surface-variant/70'}"></span>`,
+      ).join('')}</span>`;
+    case 'slide':
+      return `<span class="flex flex-col gap-2 p-[14%]">
+        <span class="flex aspect-video w-full flex-col items-center justify-center gap-1.5 rounded-[3px] border border-outline-variant">
+          <span class="h-1.5 w-1/2 rounded bg-brand-slide/40"></span>
+          <span class="h-1 w-1/3 rounded bg-surface-variant"></span>
+        </span>
+        <span class="aspect-video w-full rounded-[3px] border border-outline-variant/60"></span>
+      </span>`;
+    case 'draw':
+      return `<span class="flex flex-col items-center gap-2 p-[14%]">
+        <svg viewBox="0 0 40 32" class="mt-2 w-4/5 text-surface-variant" aria-hidden="true">
+          <circle cx="12" cy="12" r="8" fill="currentColor" />
+          <rect x="18" y="14" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+        </svg>
+        <span class="h-1.5 w-1/2 rounded bg-surface-variant/70"></span>
+      </span>`;
+  }
+}
+
+function tile(t: (typeof BLANKS)[number]) {
+  const first = t.formats[0].ext;
+  const name = t.label.toLowerCase();
+  return `
+<div class="flex flex-col gap-2.5">
+  <button data-viewer-blank="${first}" type="button" title="A new ${name} (${first.toUpperCase()})" class="group rounded-xl text-left outline-offset-4">
+    <span class="relative block aspect-[4/5] w-full overflow-hidden rounded-xl border border-outline-variant bg-surface shadow-sm transition group-hover:-translate-y-0.5 group-hover:border-primary group-hover:shadow-md motion-reduce:group-hover:translate-y-0">
+      <span class="block h-1.5 w-full ${band[t.kind]}"></span>
+      ${page(t.kind)}
+      <span class="absolute bottom-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-on-primary opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">${icon('plus', 'h-4 w-4')}</span>
+    </span>
+  </button>
+  <div class="px-0.5">
+    <p class="text-sm font-medium">${t.label}</p>
+    <div class="mt-1.5 flex flex-wrap gap-1.5">
+      ${t.formats
+        .map(
+          (f) =>
+            `<button data-viewer-blank="${f.ext}" type="button" title="A new ${name} for ${f.app} (${f.ext.toUpperCase()})" class="rounded-full border border-outline-variant px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide transition-colors hover:border-current hover:bg-surface-container ${ink[t.kind]}">${f.ext}</button>`,
+        )
+        .join('')}
+    </div>
+  </div>
+</div>`;
+}
 
 function bar() {
   return `
 <div class="flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2">
+  <div data-viewer-home class="flex h-7 shrink-0 items-center gap-2 font-semibold tracking-tight">
+    ${logo('h-7 w-7')}
+    <span class="hidden text-sm sm:inline">OpenDocument&nbsp;Reader</span>
+  </div>
   <div data-viewer-open hidden class="flex min-w-0 flex-1 items-center gap-3">
     <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-sheet"></span>
     <button data-viewer-up hidden type="button" class="${round}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
@@ -209,47 +326,61 @@ function bar() {
 <p data-viewer-cut hidden class="shrink-0 border-b border-outline-variant bg-surface-variant/40 px-4 py-2 text-xs leading-relaxed text-on-surface-variant"></p>`;
 }
 
+/*
+  The start screen, as on the web app: new documents first, then a way to
+  open a file, then the recent documents. The whole window takes a drop; the
+  border of the zone is transparent until a file is dragged over it.
+*/
 function panel() {
   return `
-<div data-viewer-panel class="flex h-full p-5">
-  <div data-viewer-zone class="flex h-full w-full flex-col items-center justify-center-safe overflow-y-auto rounded-xl border-2 border-dashed border-outline-variant px-6 py-10 text-center transition-colors">
-    <div class="mb-4">${logo('h-14 w-14')}</div>
-
-    <div data-viewer-spinner hidden class="mb-5 h-10 w-10 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
-    <div data-viewer-idle-icon hidden class="mb-5 rounded-full bg-primary-container p-4 text-on-primary-container">
-      <span data-viewer-icon-upload class="block">${icon('upload', 'h-7 w-7')}</span>
-      <span data-viewer-icon-lock hidden class="block">${icon('lock', 'h-7 w-7')}</span>
-    </div>
-
-    <p data-viewer-status class="text-lg font-medium">Open a document</p>
-    <p data-viewer-hint class="mt-2 text-sm text-on-surface-variant">Or drop it on this window. ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more.</p>
-
-    <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col items-center gap-3">
-      <label class="sr-only" for="viewer-password">Password</label>
-      <input data-viewer-password-input id="viewer-password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
-      <div class="flex items-center gap-3">
-        <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
-        <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
-      </div>
-    </form>
-
-    <div data-viewer-actions class="mt-7 flex w-full max-w-xl flex-col items-center gap-6">
-      <button data-viewer-pick type="button" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open a file…</button>
-
-      <div class="flex flex-wrap items-center justify-center gap-2">
-        <p class="text-xs text-on-surface-variant">Or start an empty one:</p>
-        ${BLANKS.map(
-          (b) =>
-            `<button data-viewer-blank="${b.ext}" type="button" title="A new, empty ${b.ext.toUpperCase()} file" class="rounded-full border border-outline-variant px-2.5 py-1 text-[11px] font-bold uppercase leading-none tracking-wide transition-colors hover:bg-surface-container ${tones[b.tone]}">${b.ext}</button>`,
-        ).join('')}
-      </div>
-
-      <div data-viewer-recents hidden class="w-full text-left">
-        <div class="mb-2 flex items-center justify-between px-1">
-          <p class="text-xs font-medium uppercase tracking-wide text-on-surface-variant">Recent documents</p>
-          <button data-viewer-recents-clear type="button" class="rounded-full px-2 py-0.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container">Clear</button>
+<div data-viewer-panel class="h-full">
+  <div data-viewer-zone class="h-full overflow-y-auto border-2 border-transparent transition-colors">
+    <div class="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
+      <div class="flex items-center">
+        <div data-viewer-spinner hidden class="mr-4 h-8 w-8 shrink-0 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
+        <!-- The idle state has no icon; the lock shows for an encrypted document. -->
+        <div data-viewer-idle-icon class="shrink-0">
+          <span data-viewer-icon-upload class="hidden"></span>
+          <span data-viewer-icon-lock hidden class="mr-4 flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-on-primary-container">${icon('lock', 'h-5 w-5')}</span>
         </div>
-        <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-xl border border-outline-variant"></ul>
+        <div class="min-w-0">
+          <h1 data-viewer-status class="text-2xl font-semibold tracking-tight">Start</h1>
+          <p data-viewer-hint class="mt-1 text-sm text-on-surface-variant"></p>
+        </div>
+      </div>
+
+      <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col gap-3">
+        <label class="sr-only" for="viewer-password">Password</label>
+        <input data-viewer-password-input id="viewer-password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
+        <div class="flex items-center gap-3">
+          <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
+          <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
+        </div>
+      </form>
+
+      <div data-viewer-actions class="mt-10 flex flex-col gap-10">
+        <section aria-labelledby="home-new">
+          <h2 id="home-new" class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
+          <div class="grid max-w-2xl grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
+            ${BLANKS.map(tile).join('')}
+          </div>
+        </section>
+
+        <section aria-labelledby="home-open">
+          <h2 id="home-open" class="mb-4 text-sm font-medium text-on-surface-variant">Open</h2>
+          <div class="flex flex-col items-start gap-4 rounded-2xl border border-outline-variant bg-surface-container/50 p-5 sm:flex-row sm:items-center">
+            <button data-viewer-pick type="button" class="flex shrink-0 items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">${icon('folder', 'h-4 w-4')}Open a file…</button>
+            <p class="text-sm leading-relaxed text-on-surface-variant">ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more. The file stays on this computer.</p>
+          </div>
+        </section>
+
+        <section data-viewer-recents hidden aria-labelledby="home-recent">
+          <div class="mb-4 flex items-center justify-between">
+            <h2 id="home-recent" class="text-sm font-medium text-on-surface-variant">Recent</h2>
+            <button data-viewer-recents-clear type="button" class="rounded-full px-2 py-0.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container">Clear</button>
+          </div>
+          <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-2xl border border-outline-variant"></ul>
+        </section>
       </div>
     </div>
   </div>
@@ -268,18 +399,18 @@ ${bar()}
 </main>`;
 }
 
-/* The viewer fills the name and the folder as text, never as markup. */
+/* The viewer fills the type, the name and the folder as text, never as markup. */
 export function recentItem() {
   return `
 <li class="group flex items-center bg-surface transition-colors hover:bg-surface-container">
-  <button data-viewer-recent-open type="button" class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left">
-    ${icon('file', 'h-4 w-4 shrink-0 text-on-surface-variant')}
+  <button data-viewer-recent-open type="button" class="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 text-left">
+    <span data-viewer-recent-badge class="flex h-10 w-8 shrink-0 items-center justify-center rounded-md border border-current/40 bg-current/10 text-[9px] font-bold uppercase tracking-wide"></span>
     <span class="min-w-0 flex-1">
-      <span data-viewer-recent-name class="block truncate text-sm"></span>
+      <span data-viewer-recent-name class="block truncate text-sm font-medium"></span>
       <span data-viewer-recent-path class="block truncate text-xs text-on-surface-variant"></span>
     </span>
   </button>
-  <button data-viewer-recent-forget type="button" title="Remove from the list" aria-label="Remove from the list" class="mr-2 hidden h-6 w-6 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface group-hover:flex">${icon('close', 'h-3.5 w-3.5')}</button>
+  <button data-viewer-recent-forget type="button" title="Remove from the list" aria-label="Remove from the list" class="mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant opacity-0 transition hover:bg-surface group-hover:opacity-100 focus-visible:opacity-100">${icon('close', 'h-4 w-4')}</button>
 </li>`;
 }
 
