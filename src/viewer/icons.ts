@@ -33,6 +33,7 @@ export const ICONS = {
   table: 'M3 4h18v16H3zM3 10h18M3 15h18M9 4v16',
   slide: 'M3 4h18v12H3zM12 16v4M8 20h8',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
+  plus: 'M12 5v14M5 12h14',
   file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5',
 } as const;
 

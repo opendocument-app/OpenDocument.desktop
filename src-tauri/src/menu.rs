@@ -32,8 +32,12 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &item("new-odt", "Text Document (ODT)", None)?,
             &item("new-ods", "Spreadsheet (ODS)", None)?,
+            &item("new-odp", "Presentation (ODP)", None)?,
+            &item("new-odg", "Drawing (ODG)", None)?,
+            &separator()?,
             &item("new-docx", "Word Document (DOCX)", None)?,
             &item("new-xlsx", "Excel Spreadsheet (XLSX)", None)?,
+            &item("new-pptx", "PowerPoint Presentation (PPTX)", None)?,
         ],
     )?;
 

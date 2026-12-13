@@ -18,7 +18,7 @@
 import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import * as platform from '../platform';
 import bridgeSource from './frame-bridge.js?raw';
-import { recentItem, tabButton, windowMarkup } from './markup';
+import { recentItem, tabButton, toneOf, windowMarkup } from './markup';
 
 /*
   The most cells that one sheet writes. The markup of a sheet goes into
@@ -35,8 +35,8 @@ const ZOOM_STEP = 1.25;
 
 const DROP_ACTIVE = ['border-primary', 'bg-primary-container/30'];
 
-const IDLE_TITLE = 'Open a document';
-const IDLE_HINT = 'Or drop it on this window. ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more.';
+const IDLE_TITLE = 'Start';
+const IDLE_HINT = 'Make a new document, or open one. You can also drop a file anywhere in this window.';
 
 const APP_NAME = 'OpenDocument Reader';
 
@@ -172,6 +172,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const all = <T extends HTMLElement>(name: string) => [...root.querySelectorAll<T>(`[data-viewer-${name}]`)];
 
   const panel = find('panel');
+  const home = find('home');
   const zone = find('zone');
   const spinner = find('spinner');
   const idleIcon = find('idle-icon');
@@ -331,6 +332,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
 
   function showResult(on: boolean) {
     panel.hidden = on;
+    home.hidden = on;
     result.hidden = !on;
     for (const el of openOnly) el.hidden = !on;
     if (!on) paintRecents();
@@ -374,6 +376,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       const holder = document.createElement('template');
       holder.innerHTML = recentItem().trim();
       const item = holder.content.firstElementChild as HTMLElement;
+      const badge = item.querySelector('[data-viewer-recent-badge]')!;
+      const dot = r.name.lastIndexOf('.');
+      badge.textContent = dot < 0 ? '' : r.name.slice(dot + 1, dot + 5);
+      badge.classList.add(toneOf(r.name));
       item.querySelector('[data-viewer-recent-name]')!.textContent = r.name;
       item.querySelector('[data-viewer-recent-path]')!.textContent = platform.dirName(r.path);
       item.title = r.path;
@@ -1730,6 +1736,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       case 'new-ods':
       case 'new-docx':
       case 'new-xlsx':
+      case 'new-odp':
+      case 'new-pptx':
+      case 'new-odg':
         void newBlank(id.slice(4));
         break;
       case 'open':
