@@ -102,6 +102,19 @@
     };
   }
 
+  /* The focus goes to the entry the viewer came back from. */
+  /** @param {string} path */
+  function focusEntry(path) {
+    var links = document.querySelectorAll('.odr-files a[href]:not([download])');
+    for (var i = 0; i < links.length; i++) {
+      var link = /** @type {HTMLElement} */ (links[i]);
+      if (link.getAttribute('href') !== path) continue;
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+  }
+
   // A press in the document closes what the window has open over it, such as the palette.
   document.addEventListener('pointerdown', function () { post({ type: 'press' }); }, true);
 
@@ -231,6 +244,9 @@
     var m = event.data;
     if (!m || m.odrViewer !== true) return;
     switch (m.type) {
+      case 'focusEntry':
+        focusEntry(String(m.path || ''));
+        break;
       case 'setZoom':
         setZoom(m.value);
         break;
