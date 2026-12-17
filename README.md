@@ -27,7 +27,8 @@ document in `test/documents/` in the app and saves a copy.
 ## Release
 
 1. In a pull request, set the version in `package.json` (`npm version --no-git-tag-version 0.2.0`),
-   and change the `Unreleased` heading of `CHANGELOG.md` to that version.
+   and run `node scripts/changelog.mjs cut 0.2.0`, which writes the `changelog.d`
+   entries into `CHANGELOG.md`.
 2. Run the `release` workflow with that version. `dry_run` builds only.
 3. The workflow writes a draft release with the installers for macOS (universal),
    Windows (x64) and Linux (x64 and arm64). Publishing the draft writes the tag.
