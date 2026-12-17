@@ -235,6 +235,20 @@ function bar() {
       <span aria-hidden="true" class="text-xs font-semibold leading-none">A<span class="text-[0.6rem]">A</span></span>
     </button>
 
+    <!-- One page at a time, turned sideways like a book: a pdf, or a text
+         document. Pressed while it is on. Rendering again would drop an edit,
+         so it is not there while the pen is down. -->
+    <button data-viewer-paged hidden type="button" title="Page by page" aria-label="Page by page" aria-pressed="false" class="${round} aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary">${icon('book')}</button>
+
+    <!-- The page shown and the way to the next, while one page shows at a
+         time. In the document, the arrow keys, PageUp, PageDown, Home and End
+         turn pages too, and on a touch screen a swipe sideways. -->
+    <div data-viewer-page-turn hidden class="flex shrink-0 items-center gap-0.5">
+      <button data-viewer-page-step="-1" type="button" title="Previous page" aria-label="Previous page" class="${round}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
+      <span data-viewer-page-number class="min-w-[3.25rem] px-1 text-center text-xs font-medium tabular-nums"></span>
+      <button data-viewer-page-step="1" type="button" title="Next page" aria-label="Next page" class="${round}">${icon('chevron', 'h-4 w-4 -rotate-90')}</button>
+    </div>
+
     <!-- The magnifier tells this zoom of the page from the size of the text,
          which has letters. -->
     <div data-viewer-zoom hidden class="flex shrink-0 items-center gap-0.5">
