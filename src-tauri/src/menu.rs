@@ -17,6 +17,7 @@ const ISSUES: &str = "https://github.com/opendocument-app/OpenDocument.desktop/i
 
 struct Checks {
     darken: CheckMenuItem<Wry>,
+    page_by_page: CheckMenuItem<Wry>,
 }
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
@@ -84,6 +85,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     let darken =
         CheckMenuItem::with_id(app, "darken", "Darken Documents", true, true, None::<&str>)?;
+    // One page at a time, for a pdf or a text document. The window in front
+    // sets the check.
+    let page_by_page = CheckMenuItem::with_id(
+        app,
+        "page-by-page",
+        "Page by Page",
+        true,
+        false,
+        None::<&str>,
+    )?;
     let view = Submenu::with_items(
         app,
         "View",
@@ -96,6 +107,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             // The size of the text for reading, where a text document has one.
             &item("text-larger", "Larger Text", Some("Alt+CmdOrCtrl+="))?,
             &item("text-smaller", "Smaller Text", Some("Alt+CmdOrCtrl+-"))?,
+            &page_by_page,
             &separator()?,
             &darken,
             &separator()?,
@@ -164,7 +176,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     menu.append_items(&[&file, &edit, &view, &window, &help])?;
     app.set_menu(menu)?;
-    app.manage(Checks { darken });
+    app.manage(Checks {
+        darken,
+        page_by_page,
+    });
 
     app.on_menu_event(|app, event| {
         let id = event.id().as_ref();
@@ -203,6 +218,10 @@ pub fn set_check(app: &AppHandle, id: &str, checked: bool) -> Result<(), String>
     match id {
         "darken" => checks
             .darken
+            .set_checked(checked)
+            .map_err(|e| e.to_string()),
+        "page-by-page" => checks
+            .page_by_page
             .set_checked(checked)
             .map_err(|e| e.to_string()),
         _ => Err(format!("no check item {id}")),
