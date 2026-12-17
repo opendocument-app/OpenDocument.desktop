@@ -467,12 +467,13 @@ function bar() {
      on this computer for the next text document. A press elsewhere, Escape or
      the button closes it. -->
 <div data-viewer-scale hidden role="dialog" aria-label="Text size" class="fixed z-50 w-64 rounded-xl border border-outline-variant bg-surface p-3 text-on-surface shadow-lg">
-  <p class="text-xs text-on-surface-variant">Text size for reading. The file keeps its own.</p>
-  <div class="mt-2 flex items-center justify-center gap-1">
-    <button data-viewer-scale-step="-1" type="button" title="Smaller text" aria-label="Smaller text" class="${round}">&minus;</button>
+  <div class="flex items-center gap-1">
+    <p class="flex-1 text-sm font-medium">Text size</p>
+    <button data-viewer-scale-step="-1" type="button" title="Smaller text" aria-label="Smaller text" class="${round}"><span aria-hidden="true" class="text-[0.65rem] font-semibold leading-none">A</span></button>
     <button data-viewer-scale-level type="button" title="Text size: reset to 100%" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface-container">100%</button>
-    <button data-viewer-scale-step="1" type="button" title="Larger text" aria-label="Larger text" class="${round}">+</button>
+    <button data-viewer-scale-step="1" type="button" title="Larger text" aria-label="Larger text" class="${round}"><span aria-hidden="true" class="text-base font-semibold leading-none">A</span></button>
   </div>
+  <p class="mt-2 text-xs text-on-surface-variant">For reading. The file keeps its own.</p>
 </div>
 
 <div data-viewer-palette hidden role="dialog" aria-label="Colors" class="fixed z-50 w-[17.5rem] rounded-xl border border-outline-variant bg-surface p-3 shadow-lg"></div>
