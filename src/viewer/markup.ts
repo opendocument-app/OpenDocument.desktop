@@ -8,11 +8,12 @@
   each sheet.
 
   The strip is the apps' one: the two colours, bold, italic and underline, then
-  the groups - strikethrough, size and alignment; the table; the slide - with a
-  thin line before each. Where the row does not fit it never wraps: it closes
-  into the phone's strip, where a group button swaps the row for that group.
-  `data-viewer-in` names a tool's group, and `data-viewer-wide` is only there
-  in a wide strip.
+  the groups - the rest of the text tools; the lists; what goes in at the
+  caret; the table; the slide; the pages of a pdf - with a thin line before
+  each. Where the row does not fit it never wraps: groups close, one at a time,
+  into a button that swaps the row for that group. `data-viewer-in` names a
+  tool's group, `data-viewer-wide` names the group whose line it is, and
+  `data-viewer-key` the format keys a tool needs.
 */
 import { icon, logo, type IconName } from './icons';
 
@@ -38,6 +39,40 @@ const aligns: { align: string; label: string; icon: IconName }[] = [
   { align: 'justify', label: 'Justify', icon: 'alignJustify' },
 ];
 
+/* Families that are on most computers or have a stand-in of the same widths.
+   The viewer adds the one the selection has. */
+const fonts = [
+  'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia',
+  'Liberation Sans', 'Liberation Serif', 'Times New Roman', 'Verdana',
+];
+
+/* What marks the items of a list level, as `format({listLabel})` takes it. */
+const labels = {
+  ordered: [
+    { label: { format: 'decimal' }, name: '1, 2, 3' },
+    { label: { format: 'decimal_zero' }, name: '01, 02, 03' },
+    { label: { format: 'letter_lower' }, name: 'a, b, c' },
+    { label: { format: 'letter_upper' }, name: 'A, B, C' },
+    { label: { format: 'roman_lower' }, name: 'i, ii, iii' },
+    { label: { format: 'roman_upper' }, name: 'I, II, III' },
+  ],
+  unordered: ['•', '◦', '▪', '–', '✓'].map((bullet) => ({ label: { bullet }, name: bullet })),
+};
+
+/* The page edits of a pdf, in the names `odr.annotation` takes. */
+const pdfPages: { call: string; step: number; label: string; icon: IconName; turn: string }[] = [
+  { call: 'rotatePage', step: 0, label: 'Turn this page', icon: 'pageRotate', turn: '' },
+  { call: 'movePage', step: -1, label: 'Move this page up', icon: 'chevron', turn: 'rotate-180' },
+  { call: 'movePage', step: 1, label: 'Move this page down', icon: 'chevron', turn: '' },
+  { call: 'insertPage', step: 0, label: 'Blank page after this one', icon: 'pageAdd', turn: '' },
+  { call: 'removePage', step: 0, label: 'Delete this page', icon: 'pageDelete', turn: '' },
+];
+
+const select =
+  'h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs text-on-surface-variant transition-colors hover:bg-surface disabled:opacity-40';
+
+/* The row and column edits of a sheet. The viewer gives them to the table the
+   caret is in where the document is a text. */
 const structure: { call: string; where: string; label: string; icon: IconName }[] = [
   { call: 'insertRows', where: 'above', label: 'Insert rows above', icon: 'rowAbove' },
   { call: 'insertRows', where: 'below', label: 'Insert rows below', icon: 'rowBelow' },
@@ -192,10 +227,20 @@ function bar() {
 
     <button data-viewer-find-open hidden type="button" title="Search this document" aria-label="Search this document" aria-expanded="false" class="${round}">${icon('search')}</button>
 
+    <button data-viewer-present hidden type="button" title="Present from this slide" aria-label="Present from this slide" class="${round}">${icon('present')}</button>
+
+    <!-- Larger text that wraps anew. Only a text document has it. Pressed
+         while its popup is open. -->
+    <button data-viewer-scale-open hidden type="button" title="Text size for reading" aria-label="Text size for reading" aria-expanded="false" aria-haspopup="dialog" class="${round} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary">
+      <span aria-hidden="true" class="text-xs font-semibold leading-none">A<span class="text-[0.6rem]">A</span></span>
+    </button>
+
+    <!-- The magnifier tells this zoom of the page from the size of the text,
+         which has letters. -->
     <div data-viewer-zoom hidden class="flex shrink-0 items-center gap-0.5">
-      <button data-viewer-zoom-out type="button" aria-label="Zoom out" title="Zoom out" class="${round}">&minus;</button>
-      <button data-viewer-zoom-level type="button" title="Fit to window" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface">100%</button>
-      <button data-viewer-zoom-in type="button" aria-label="Zoom in" title="Zoom in" class="${round}">+</button>
+      <button data-viewer-zoom-out type="button" aria-label="Zoom out" title="Zoom out" class="${round}">${icon('zoomOut')}</button>
+      <button data-viewer-zoom-level type="button" title="Zoom: fit to window" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface">100%</button>
+      <button data-viewer-zoom-in type="button" aria-label="Zoom in" title="Zoom in" class="${round}">${icon('zoomIn')}</button>
     </div>
 
     <button data-viewer-pen hidden type="button" class="${round}">
@@ -225,7 +270,7 @@ function bar() {
   <button data-viewer-back hidden type="button" title="Back to all tools" aria-label="Back to all tools" class="${tool}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
 
   <div data-viewer-format hidden class="flex shrink-0 items-center gap-0.5">
-    <span data-viewer-in="quick" class="flex items-center">
+    <span data-viewer-in="quick" data-viewer-key="highlight fill" class="flex items-center">
       <button data-viewer-highlight type="button" title="Highlight" aria-label="Highlight" aria-pressed="false" class="${tool}">
         <span aria-hidden="true" class="flex flex-col items-center">${icon('highlighter', 'h-3.5 w-3.5')}<span data-viewer-highlight-bar class="mt-0.5 h-1 w-4 rounded-sm"></span></span>
       </button>
@@ -237,32 +282,38 @@ function bar() {
       <input data-viewer-highlight-color type="color" value="#fff59d" tabindex="-1" aria-hidden="true" class="sr-only" />
       <input data-viewer-fill-color type="color" value="#c8e6c9" tabindex="-1" aria-hidden="true" class="sr-only" />
     </span>
-    <span data-viewer-in="quick" class="flex items-center">
+    <span data-viewer-in="quick" data-viewer-key="color" class="flex items-center">
       <button data-viewer-text-color type="button" title="Text color" aria-label="Text color" class="${tool}">
         <span aria-hidden="true" class="flex flex-col items-center text-sm font-semibold leading-none">A<span data-viewer-color-bar class="mt-0.5 h-1 w-4 rounded-sm ring-1 ring-outline-variant"></span></span>
       </button>
       <button data-viewer-palette-open="color" type="button" title="Text colors" aria-label="Text colors" aria-haspopup="dialog" class="${chevron}">${icon('chevron', 'h-3 w-3')}</button>
       <input data-viewer-color type="color" value="#191c1e" tabindex="-1" aria-hidden="true" class="sr-only" />
     </span>
-    <span data-viewer-wide class="${divider}"></span>
+    <span data-viewer-wide="text" data-viewer-key="color" class="${divider}"></span>
     <button data-viewer-in="quick" data-viewer-style="bold" type="button" title="Bold" aria-pressed="false" class="${tool}"><span class="font-bold">B</span></button>
     <button data-viewer-in="quick" data-viewer-style="italic" type="button" title="Italic" aria-pressed="false" class="${tool}"><span class="italic">I</span></button>
-    <button data-viewer-in="quick" data-viewer-style="underline" type="button" title="Underline" aria-pressed="false" class="${tool}"><span class="underline">U</span></button>
+    <button data-viewer-in="quick" data-viewer-style="underline" data-viewer-key="underline" type="button" title="Underline" aria-pressed="false" class="${tool}"><span class="underline">U</span></button>
     <button data-viewer-group="text" hidden type="button" title="More text tools" aria-label="More text tools" class="${tool} relative">
       <span aria-hidden="true">Aa</span>
       <span aria-hidden="true" class="${corner}"></span>
     </button>
     <button data-viewer-in="text" data-viewer-style="strikethrough" type="button" title="Strikethrough" aria-pressed="false" class="${tool}"><span class="line-through">S</span></button>
-    <span data-viewer-wide class="${divider}"></span>
-    <span data-viewer-in="text" class="ml-1 flex items-center">
-      <button data-viewer-wide data-viewer-size-step="-1" disabled type="button" title="Smaller text" aria-label="Smaller text" class="${tool}">&minus;</button>
-      <select data-viewer-size title="Text size" aria-label="Text size" class="h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs tabular-nums text-on-surface-variant transition-colors hover:bg-surface">
+    <button data-viewer-in="text" data-viewer-style="superscript" data-viewer-key="position" type="button" title="Superscript" aria-label="Superscript" aria-pressed="false" class="${tool}"><span aria-hidden="true">x<sup class="text-[0.6rem]">2</sup></span></button>
+    <button data-viewer-in="text" data-viewer-style="subscript" data-viewer-key="position" type="button" title="Subscript" aria-label="Subscript" aria-pressed="false" class="${tool}"><span aria-hidden="true">x<sub class="text-[0.6rem]">2</sub></span></button>
+    <span data-viewer-wide="text" data-viewer-key="size" class="${divider}"></span>
+    <select data-viewer-font data-viewer-in="text" data-viewer-key="font" title="Font" aria-label="Font" class="${select} w-28">
+      <option value="">&ndash;</option>
+      ${fonts.map((f) => `<option value="${f}">${f}</option>`).join('')}
+    </select>
+    <span data-viewer-in="text" data-viewer-key="size" class="ml-1 flex items-center">
+      <button data-viewer-wide="text" data-viewer-size-step="-1" disabled type="button" title="Smaller font size" aria-label="Smaller font size" class="${tool}">&minus;</button>
+      <select data-viewer-size title="Font size" aria-label="Font size" class="${select} tabular-nums">
         <option value="">&ndash;</option>
         ${sizes.map((s) => `<option value="${s}pt" aria-label="${s} pt">${s}</option>`).join('')}
       </select>
-      <button data-viewer-wide data-viewer-size-step="1" disabled type="button" title="Larger text" aria-label="Larger text" class="${tool}">+</button>
+      <button data-viewer-wide="text" data-viewer-size-step="1" disabled type="button" title="Larger font size" aria-label="Larger font size" class="${tool}">+</button>
     </span>
-    <span data-viewer-in="text" class="ml-1 flex items-center gap-0.5">
+    <span data-viewer-in="text" data-viewer-key="align" class="ml-1 flex items-center gap-0.5">
       ${aligns
         .map(
           (a) =>
@@ -272,23 +323,49 @@ function bar() {
     </span>
   </div>
 
+  <!-- The lists. The viewer fills the select with the marks of the kind of
+       list the selection is in. -->
+  <button data-viewer-group="list" hidden type="button" title="Lists" aria-label="Lists" class="${tool} relative">${icon('listBullet')}<span aria-hidden="true" class="${corner}"></span></button>
+  <div data-viewer-lists data-viewer-in="list" hidden class="flex shrink-0 items-center gap-0.5">
+    <span data-viewer-wide="list" class="${divider}"></span>
+    <button data-viewer-style="unorderedList" type="button" title="Bulleted list" aria-label="Bulleted list" aria-pressed="false" class="${tool}">${icon('listBullet')}</button>
+    <button data-viewer-style="orderedList" type="button" title="Numbered list" aria-label="Numbered list" aria-pressed="false" class="${tool}">${icon('listNumber')}</button>
+    <button data-viewer-level="-1" disabled type="button" title="A level up (Shift+Tab)" aria-label="A level up" class="${tool}">${icon('outdent')}</button>
+    <button data-viewer-level="1" disabled type="button" title="A level down (Tab)" aria-label="A level down" class="${tool}">${icon('indent')}</button>
+    <select data-viewer-label data-viewer-key="listLabel" data-labels='${JSON.stringify(labels)}' disabled title="Numbers or bullets" aria-label="Numbers or bullets" class="${select} w-20"></select>
+    <button data-viewer-restart data-viewer-key="listStart" disabled type="button" title="Start the numbering at 1 here" aria-label="Start the numbering at 1 here" aria-pressed="false" class="${tool}">${icon('listRestart')}</button>
+  </div>
+
+  <!-- What goes in at the caret. The viewer hides what the file cannot hold. -->
+  <button data-viewer-group="insert" hidden type="button" title="Insert" aria-label="Insert" class="${tool} relative">${icon('plus')}<span aria-hidden="true" class="${corner}"></span></button>
+  <div data-viewer-inserts data-viewer-in="insert" hidden class="flex shrink-0 items-center gap-0.5">
+    <span data-viewer-wide="insert" class="${divider}"></span>
+    <button data-viewer-insert="picture" type="button" title="Insert a picture" aria-label="Insert a picture" class="${tool}">${icon('image')}</button>
+    <button data-viewer-insert="table" type="button" title="Insert a table" aria-label="Insert a table" class="${tool}">${icon('tableAdd')}</button>
+    <button data-viewer-insert="comment" type="button" title="Comment here" aria-label="Comment here" class="${tool}">${icon('comment')}</button>
+    <input data-viewer-image type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" class="hidden" tabindex="-1" aria-hidden="true" />
+  </div>
+
   <button data-viewer-group="table" hidden type="button" title="Table" aria-label="Table" class="${tool} relative">${icon('table')}<span aria-hidden="true" class="${corner}"></span></button>
   <button data-viewer-group="slide" hidden type="button" title="Slide" aria-label="Slide" class="${tool} relative">${icon('slide')}<span aria-hidden="true" class="${corner}"></span></button>
 
+  <!-- Rows and columns. In a sheet as many as the selection spans; in a text,
+     those of the caret's cell, so the buttons wait for a caret in a table. -->
   <div data-viewer-structure data-viewer-in="table" hidden class="flex shrink-0 items-center gap-0.5">
-    <span data-viewer-wide class="${divider}"></span>
+    <span data-viewer-wide="table" class="${divider}"></span>
     ${structure
       .map(
         (s) =>
           `<button data-viewer-structure-call="${s.call}" data-viewer-structure-where="${s.where}" type="button" title="${s.label}" aria-label="${s.label}" class="${tool}">${icon(s.icon)}</button>`,
       )
       .join('')}
+    <button data-viewer-structure-call="removeTable" type="button" title="Delete this table" aria-label="Delete this table" class="${tool}">${icon('tableDelete')}</button>
   </div>
 
   <!-- A presentation: a new slide from the layout beside it, a text box, and
        the slide moved or removed. A drawing has only the text box. -->
   <div data-viewer-slides data-viewer-in="slide" hidden class="flex shrink-0 items-center gap-0.5">
-    <span data-viewer-wide class="${divider}"></span>
+    <span data-viewer-wide="slide" class="${divider}"></span>
     <span data-viewer-slide-only class="flex items-center gap-0.5">
       <button data-viewer-slide-call="insertSlide" type="button" title="New slide after this one" aria-label="New slide after this one" class="${tool}">${icon('slideAdd')}</button>
       <select data-viewer-layout title="Layout of a new slide" aria-label="Layout of a new slide" class="mr-1 h-6 max-w-[9rem] cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs text-on-surface-variant transition-colors hover:bg-surface"></select>
@@ -301,7 +378,7 @@ function bar() {
     </span>
   </div>
 
-  <div data-viewer-mark hidden class="flex shrink-0 items-center gap-x-1">
+  <div data-viewer-mark data-viewer-in="quick" hidden class="flex shrink-0 items-center gap-x-1">
     ${marks
       .map(
         (m) => `<span class="flex items-center">
@@ -315,8 +392,73 @@ function bar() {
     </span>`,
       )
       .join('')}
+    <!-- A signature drawn once and placed with a tap. It is ink on the page,
+         not a certificate. The arrow, a long press or a right click draws a
+         new one. -->
+    <span class="flex items-center">
+      <button data-viewer-tool="stamp" type="button" title="Signature" aria-label="Signature" aria-pressed="false" class="${tool}">${icon('signature')}</button>
+      <button data-viewer-sign-open type="button" title="Draw a new signature" aria-label="Draw a new signature" aria-haspopup="dialog" class="${chevron}">${icon('chevron', 'h-3 w-3')}</button>
+    </span>
   </div>
 
+  <!-- The page shown of a pdf. Each button is one undo step. -->
+  <button data-viewer-group="page" hidden type="button" title="Pages" aria-label="Pages" class="${tool} relative">${icon('page')}<span aria-hidden="true" class="${corner}"></span></button>
+  <div data-viewer-pdf-pages data-viewer-in="page" hidden class="flex shrink-0 items-center gap-0.5">
+    <span data-viewer-wide="page" class="${divider}"></span>
+    ${pdfPages
+      .map(
+        (p) =>
+          `<button data-viewer-pdf-page="${p.call}" data-viewer-pdf-step="${p.step}" type="button" title="${p.label}" aria-label="${p.label}" class="${tool}">${icon(p.icon, `h-4 w-4 ${p.turn}`)}</button>`,
+      )
+      .join('')}
+  </div>
+
+</div>
+
+<!-- What the comment button opens. The comment goes where the caret is; after
+     that its text is edited in the page. -->
+<form data-viewer-comment hidden class="flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-variant bg-surface-container px-4 py-1.5">
+  <input data-viewer-comment-text required aria-label="Comment" placeholder="Comment" autocomplete="off" class="h-7 min-w-40 flex-1 rounded-full border border-outline bg-surface px-3 text-sm outline-none focus:border-primary" />
+  <input data-viewer-comment-author aria-label="Your name" placeholder="Your name" autocomplete="name" class="h-7 w-32 rounded-full border border-outline bg-surface px-3 text-sm outline-none focus:border-primary" />
+  <button type="submit" class="h-7 rounded-full bg-primary px-3 text-xs font-medium text-on-primary transition-opacity hover:opacity-90">Add</button>
+  <button data-viewer-comment-close type="button" title="Close (Escape)" aria-label="Close the comment" class="${round}">${icon('close')}</button>
+</form>
+
+<!-- The signature pad. White in both themes, as the page it goes on is. -->
+<dialog data-viewer-sign aria-label="Draw your signature" class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-outline-variant bg-surface p-4 text-on-surface shadow-xl backdrop:bg-black/40">
+  <p class="text-sm font-medium">Draw your signature</p>
+  <canvas data-viewer-sign-pad class="mt-3 h-44 w-full touch-none rounded-xl border border-outline bg-white"></canvas>
+  <label class="mt-3 flex items-center gap-2 text-xs text-on-surface-variant">
+    <input data-viewer-sign-keep type="checkbox" />
+    Keep it on this computer for next time
+  </label>
+  <p class="mt-2 text-xs text-on-surface-variant">Ink on the page, not a digital signature.</p>
+  <div class="mt-4 flex justify-end gap-2 text-sm font-medium">
+    <button data-viewer-sign-clear type="button" class="mr-auto rounded-full px-3 py-1.5 transition-colors hover:bg-surface-container">Clear</button>
+    <button data-viewer-sign-cancel type="button" class="rounded-full px-3 py-1.5 transition-colors hover:bg-surface-container">Cancel</button>
+    <button data-viewer-sign-done disabled type="button" class="rounded-full bg-primary px-4 py-1.5 text-on-primary transition-opacity hover:opacity-90 disabled:opacity-40">Done</button>
+  </div>
+</dialog>
+
+<!-- While the signature tool is armed. It lets go once the signature is
+     placed, and this goes with it. -->
+<p data-viewer-sign-toast hidden role="status" class="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-on-surface px-4 py-2.5 text-sm text-surface shadow-lg">Tap where the signature goes.</p>
+
+<!-- The way out of a slide show. -->
+<button data-viewer-present-stop hidden type="button" title="End the slide show (Escape)" aria-label="End the slide show" class="fixed right-3 top-3 z-[60] flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white">${icon('close', 'h-5 w-5')}</button>
+
+<!-- What the text size button opens, under it: a popup rather than a bar, so
+     the page keeps its room. It changes what is shown here, never the sizes
+     in the file. Ten steps from 75% to 300%, as in the apps; the size is kept
+     on this computer for the next text document. A press elsewhere, Escape or
+     the button closes it. -->
+<div data-viewer-scale hidden role="dialog" aria-label="Text size" class="fixed z-50 w-64 rounded-xl border border-outline-variant bg-surface p-3 text-on-surface shadow-lg">
+  <p class="text-xs text-on-surface-variant">Text size for reading. The file keeps its own.</p>
+  <div class="mt-2 flex items-center justify-center gap-1">
+    <button data-viewer-scale-step="-1" type="button" title="Smaller text" aria-label="Smaller text" class="${round}">&minus;</button>
+    <button data-viewer-scale-level type="button" title="Text size: reset to 100%" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface-container">100%</button>
+    <button data-viewer-scale-step="1" type="button" title="Larger text" aria-label="Larger text" class="${round}">+</button>
+  </div>
 </div>
 
 <div data-viewer-palette hidden role="dialog" aria-label="Colors" class="fixed z-50 w-[17.5rem] rounded-xl border border-outline-variant bg-surface p-3 shadow-lg"></div>

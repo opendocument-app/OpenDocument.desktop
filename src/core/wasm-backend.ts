@@ -78,9 +78,9 @@ export class WasmBackend implements Backend {
     return this.loaded().fileTypes;
   }
 
-  detect(bytes: Uint8Array) {
+  detect(bytes: Uint8Array, name?: string) {
     // A copy, because the caller keeps its bytes.
-    return this.call<number[]>({ op: 'detect', bytes: bytes.slice() });
+    return this.call<number[]>({ op: 'detect', bytes: bytes.slice(), name });
   }
 
   async open(bytes: Uint8Array, options: OpenOptions): Promise<OpenDocument> {

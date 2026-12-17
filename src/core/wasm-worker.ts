@@ -49,7 +49,7 @@ async function run(message: any): Promise<unknown> {
       return { version: odr.version(), enums: odr.enums, fileTypes: odr.fileTypes() };
     }
     case 'detect':
-      return odr.detect(message.bytes).fileTypes;
+      return odr.detect(message.bytes, message.name).fileTypes;
     case 'open':
       return keep(odr.open(message.bytes, message.options));
     case 'create':

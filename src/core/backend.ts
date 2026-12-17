@@ -48,8 +48,9 @@ export interface Backend {
   version(): string;
   enums(): EnumTables;
   fileTypes(): FileTypeInfo[];
-  /** The types that the bytes can be, the most specific last. */
-  detect(bytes: Uint8Array): Promise<number[]>;
+  /** The types that the bytes can be, the most specific last. The name tells
+      markdown from plain text. */
+  detect(bytes: Uint8Array, name?: string): Promise<number[]>;
   /** Takes the bytes: the caller must not use them after the call. */
   open(bytes: Uint8Array, options: OpenOptions): Promise<OpenDocument>;
   create(fileType: number, config: HtmlConfig): Promise<OpenDocument>;

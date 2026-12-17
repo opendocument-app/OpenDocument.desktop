@@ -93,6 +93,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?,
             &item("zoom-fit", "Fit to Window", Some("CmdOrCtrl+0"))?,
             &separator()?,
+            // The size of the text for reading, where a text document has one.
+            &item("text-larger", "Larger Text", Some("Alt+CmdOrCtrl+="))?,
+            &item("text-smaller", "Smaller Text", Some("Alt+CmdOrCtrl+-"))?,
+            &separator()?,
             &darken,
             &separator()?,
             &PredefinedMenuItem::fullscreen(app, None)?,
