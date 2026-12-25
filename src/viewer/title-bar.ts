@@ -20,6 +20,7 @@ const shape = (name: keyof typeof SHAPES) =>
 /* Not a control, a tab or a popup of the bar. */
 function isEmpty(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
+  if (target.matches('[data-title-buttons]')) return true;
   const bar = target.closest('[data-pane-head]')?.firstElementChild;
   return !!bar?.contains(target) && !target.closest('button, a, input, select, [role=dialog], [role=tablist] > *');
 }

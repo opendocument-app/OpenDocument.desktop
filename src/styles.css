@@ -179,9 +179,15 @@ body {
 #app[data-system] [data-viewer-filename] {
   min-width: 2.5rem;
 }
-@media (max-width: 639px) {
+@media (max-width: 719px) {
   #app[data-system] [data-viewer-open] {
     gap: 0.375rem;
+  }
+  #app[data-system='windows'] [data-pane-head] > :first-child {
+    padding-right: calc(var(--title-right) + 0.25rem);
+  }
+  #app[data-system] [data-viewer-zoom]:has(~ [data-viewer-history]:not([hidden])) {
+    display: none;
   }
   /* In the menu, with their shortcuts. */
   #app[data-system] :is([data-viewer-zoom-in], [data-viewer-zoom-out], [data-viewer-print]) {
@@ -225,6 +231,11 @@ body {
   width: 46px;
   height: 100%;
   border-radius: 0;
+}
+@media (max-width: 719px) {
+  [data-system='windows'] [data-title-button] {
+    width: 38px;
+  }
 }
 [data-system='windows'] [data-title-button]:is(:hover, [data-look='hover']) {
   background: color-mix(in srgb, currentColor 9%, transparent);

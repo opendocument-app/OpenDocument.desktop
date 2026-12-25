@@ -20,14 +20,14 @@ struct Checks {
 }
 
 /// The id and the shortcut of every item that has one.
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 struct Shortcuts(Vec<(String, String)>);
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let shortcuts = std::cell::RefCell::new(Vec::new());
     let item = |id: &str, text: &str, accelerator: Option<&str>| {
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         if let Some(keys) = accelerator {
             shortcuts.borrow_mut().push((id.into(), keys.into()));
         }
@@ -176,7 +176,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     menu.append_items(&[&file, &edit, &view, &window, &help])?;
     app.set_menu(menu)?;
     app.manage(Checks { darken });
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     app.manage(Shortcuts(shortcuts.into_inner()));
 
     app.on_menu_event(|app, event| {
@@ -218,32 +218,19 @@ pub fn act(app: &AppHandle, id: &str, target: Option<WebviewWindow>) {
     }
 }
 
-/// The item whose shortcut the key is.
-#[cfg(target_os = "linux")]
-pub fn shortcut(app: &AppHandle, event: &gtk::gdk::EventKey) -> Option<String> {
-    use gtk::gdk::ModifierType;
-    let held = event.state() & gtk::accelerator_get_default_mod_mask();
-    let key = event.keyval().to_lower();
-    let letter = key.to_unicode().is_some_and(char::is_alphabetic);
+/// The item whose shortcut the key is. The key is the letter or the sign on it.
+#[cfg(not(target_os = "macos"))]
+pub fn shortcut(app: &AppHandle, key: char, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    let key = key.to_ascii_uppercase();
     app.state::<Shortcuts>().0.iter().find_map(|(id, keys)| {
-        let mut wanted = ModifierType::empty();
-        let mut last = "";
-        for part in keys.split('+') {
-            match part {
-                "CmdOrCtrl" => wanted |= ModifierType::CONTROL_MASK,
-                "Shift" => wanted |= ModifierType::SHIFT_MASK,
-                "Alt" => wanted |= ModifierType::MOD1_MASK,
-                other => last = other,
-            }
-        }
+        let parts: Vec<&str> = keys.split('+').collect();
+        let has = |name: &str| parts.contains(&name);
         // Some keyboards have `=` on a key with Shift.
-        let held = if letter {
-            held
-        } else {
-            held - ModifierType::SHIFT_MASK
-        };
-        let same = key.to_unicode() == last.to_lowercase().chars().next();
-        (same && held == wanted).then(|| id.clone())
+        let same = has(key.encode_utf8(&mut [0; 4]))
+            && ctrl == has("CmdOrCtrl")
+            && alt == has("Alt")
+            && (shift == has("Shift") || !key.is_ascii_alphabetic());
+        same.then(|| id.clone())
     })
 }
 

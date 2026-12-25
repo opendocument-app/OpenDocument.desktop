@@ -3,7 +3,7 @@
 //! of its own, and the menu bar opens from one of them.
 
 use tauri::menu::ContextMenu;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 use tauri::Manager;
 use tauri::{AppHandle, LogicalPosition, WebviewWindow};
 
@@ -71,14 +71,17 @@ impl TitleBar {
     }
 }
 
-/// Takes the menu bar out of the window. Its shortcuts keep working.
+/// Takes the menu bar out of the window. The menu opens from a button, and the
+/// shortcuts of its items are caught here: GTK has none for a menu bar that
+/// does not show, and on Windows the web view keeps the keys to itself.
 pub fn attach(window: &WebviewWindow) {
     #[cfg(not(target_os = "macos"))]
     let _ = window.hide_menu();
 
-    // GTK has no shortcuts for a menu bar that does not show.
     #[cfg(target_os = "linux")]
     {
+        use gtk::gdk::ModifierType;
+        use gtk::glib::Propagation;
         use gtk::prelude::WidgetExt;
         let own = window.clone();
         let _ = window.run_on_main_thread(move || {
@@ -86,18 +89,86 @@ pub fn attach(window: &WebviewWindow) {
                 return;
             };
             gtk_window.connect_key_press_event(move |_, event| {
-                match crate::menu::shortcut(own.app_handle(), event) {
-                    Some(id) => {
-                        crate::menu::act(own.app_handle(), &id, Some(own.clone()));
-                        gtk::glib::Propagation::Stop
-                    }
-                    None => gtk::glib::Propagation::Proceed,
+                let held = |modifier| event.state().contains(modifier);
+                let Some(key) = event.keyval().to_unicode() else {
+                    return Propagation::Proceed;
+                };
+                let taken = take_key(
+                    &own,
+                    key,
+                    held(ModifierType::CONTROL_MASK),
+                    held(ModifierType::SHIFT_MASK),
+                    held(ModifierType::MOD1_MASK),
+                );
+                if taken {
+                    Propagation::Stop
+                } else {
+                    Propagation::Proceed
                 }
             });
         });
     }
+    #[cfg(windows)]
+    {
+        let own = window.clone();
+        let _ = window.with_webview(move |view| keys::listen(own, &view.controller()));
+    }
     #[cfg(target_os = "macos")]
     let _ = window;
+}
+
+/// Does what the menu has for the key. False where it has nothing.
+#[cfg(not(target_os = "macos"))]
+fn take_key(window: &WebviewWindow, key: char, ctrl: bool, shift: bool, alt: bool) -> bool {
+    let app = window.app_handle();
+    let Some(id) = crate::menu::shortcut(app, key, ctrl, shift, alt) else {
+        return false;
+    };
+    crate::menu::act(app, &id, Some(window.clone()));
+    true
+}
+
+#[cfg(windows)]
+mod keys {
+    use tauri::WebviewWindow;
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Controller, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT,
+    };
+
+    pub fn listen(window: WebviewWindow, controller: &ICoreWebView2Controller) {
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+            let mut code = 0;
+            unsafe {
+                args.KeyEventKind(&mut kind)?;
+                args.VirtualKey(&mut code)?;
+            }
+            let down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+            let key = match VIRTUAL_KEY(code as u16) {
+                VK_OEM_PLUS => '=',
+                VK_OEM_MINUS => '-',
+                // Letters and digits have the code of their sign.
+                VIRTUAL_KEY(c @ (0x30..=0x39 | 0x41..=0x5A)) => c as u8 as char,
+                _ => return Ok(()),
+            };
+            let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
+            let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
+            if down && super::take_key(&window, key, ctrl, shift, alt) {
+                unsafe { args.SetHandled(true)? };
+            }
+            Ok(())
+        }));
+        let _ = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut 0) };
+    }
 }
 
 fn toggle_maximize(window: &WebviewWindow) -> tauri::Result<()> {
