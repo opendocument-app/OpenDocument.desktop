@@ -9,7 +9,7 @@ use tauri::menu::{
     AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID,
     WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
 use tauri_plugin_opener::OpenerExt;
 
 const WEBSITE: &str = "https://opendocument.app";
@@ -19,8 +19,18 @@ struct Checks {
     darken: CheckMenuItem<Wry>,
 }
 
+/// The id and the shortcut of every item that has one.
+#[cfg(target_os = "linux")]
+struct Shortcuts(Vec<(String, String)>);
+
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    let shortcuts = std::cell::RefCell::new(Vec::new());
     let item = |id: &str, text: &str, accelerator: Option<&str>| {
+        #[cfg(target_os = "linux")]
+        if let Some(keys) = accelerator {
+            shortcuts.borrow_mut().push((id.into(), keys.into()));
+        }
         MenuItem::with_id(app, id, text, true, accelerator)
     };
     let separator = || PredefinedMenuItem::separator(app);
@@ -166,42 +176,75 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     menu.append_items(&[&file, &edit, &view, &window, &help])?;
     app.set_menu(menu)?;
     app.manage(Checks { darken });
+    #[cfg(target_os = "linux")]
+    app.manage(Shortcuts(shortcuts.into_inner()));
 
     app.on_menu_event(|app, event| {
-        let id = event.id().as_ref();
-        match id {
-            "website" => {
-                let _ = app.opener().open_url(WEBSITE, None::<&str>);
-            }
-            "report" => {
-                let _ = app.opener().open_url(ISSUES, None::<&str>);
-            }
-            "quit" => crate::close_all_windows(app),
-            _ => {
-                let target = app
-                    .webview_windows()
-                    .into_values()
-                    .find(|w| w.is_focused().unwrap_or(false));
-                match target {
-                    // A print window takes no command but to close.
-                    Some(w) if w.label().starts_with(crate::PRINT_PREFIX) => {
-                        if id.starts_with("close-") {
-                            let _ = w.close();
-                        }
-                    }
-                    Some(w) => {
-                        let _ = app.emit_to(w.label(), "menu", id);
-                    }
-                    // Only New Window and Open make sense with no window.
-                    None if id == "new-window" || id == "open" => {
-                        let _ = crate::new_document_window(app, Vec::new(), None);
-                    }
-                    None => {}
-                }
-            }
-        }
+        let focused = app
+            .webview_windows()
+            .into_values()
+            .find(|w| w.is_focused().unwrap_or(false));
+        act(app, event.id().as_ref(), focused);
     });
     Ok(())
+}
+
+/// Does what the item says, in the window that the user is in.
+pub fn act(app: &AppHandle, id: &str, target: Option<WebviewWindow>) {
+    match id {
+        "website" => {
+            let _ = app.opener().open_url(WEBSITE, None::<&str>);
+        }
+        "report" => {
+            let _ = app.opener().open_url(ISSUES, None::<&str>);
+        }
+        "quit" => crate::close_all_windows(app),
+        _ => match target {
+            // A print window takes no command but to close.
+            Some(w) if w.label().starts_with(crate::PRINT_PREFIX) => {
+                if id.starts_with("close-") {
+                    let _ = w.close();
+                }
+            }
+            Some(w) => {
+                let _ = app.emit_to(w.label(), "menu", id);
+            }
+            // Only New Window and Open make sense with no window.
+            None if id == "new-window" || id == "open" => {
+                let _ = crate::new_document_window(app, Vec::new(), None);
+            }
+            None => {}
+        },
+    }
+}
+
+/// The item whose shortcut the key is.
+#[cfg(target_os = "linux")]
+pub fn shortcut(app: &AppHandle, event: &gtk::gdk::EventKey) -> Option<String> {
+    use gtk::gdk::ModifierType;
+    let held = event.state() & gtk::accelerator_get_default_mod_mask();
+    let key = event.keyval().to_lower();
+    let letter = key.to_unicode().is_some_and(char::is_alphabetic);
+    app.state::<Shortcuts>().0.iter().find_map(|(id, keys)| {
+        let mut wanted = ModifierType::empty();
+        let mut last = "";
+        for part in keys.split('+') {
+            match part {
+                "CmdOrCtrl" => wanted |= ModifierType::CONTROL_MASK,
+                "Shift" => wanted |= ModifierType::SHIFT_MASK,
+                "Alt" => wanted |= ModifierType::MOD1_MASK,
+                other => last = other,
+            }
+        }
+        // Some keyboards have `=` on a key with Shift.
+        let held = if letter {
+            held
+        } else {
+            held - ModifierType::SHIFT_MASK
+        };
+        let same = key.to_unicode() == last.to_lowercase().chars().next();
+        (same && held == wanted).then(|| id.clone())
+    })
 }
 
 pub fn set_check(app: &AppHandle, id: &str, checked: bool) -> Result<(), String> {

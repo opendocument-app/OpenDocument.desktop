@@ -6,6 +6,7 @@
 
 mod checkpoints;
 mod menu;
+mod title_bar;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -17,6 +18,7 @@ use std::sync::Mutex;
 use percent_encoding::percent_decode_str;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_window_state::StateFlags;
 
 /// The prefix of the windows that only print. They get no file access.
 const PRINT_PREFIX: &str = "print-";
@@ -198,14 +200,29 @@ fn new_document_window(
             .pending
             .insert(label.clone(), paths);
     }
-    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
-        .title("OpenDocument Reader")
-        .inner_size(1100.0, 800.0)
-        .min_inner_size(480.0, 360.0);
+    build_document_window(app, label, at).map_err(|e| e.to_string())
+}
+
+/// Every document window is the one in `tauri.conf.json`, with its own label.
+fn build_document_window(
+    app: &AppHandle,
+    label: String,
+    at: Option<(f64, f64)>,
+) -> tauri::Result<WebviewWindow> {
+    let mut config = app.config().app.windows[0].clone();
+    config.label = label;
+    let mut builder = WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script(app.state::<title_bar::TitleBar>().script());
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.decorations(false);
+    }
     if let Some((x, y)) = at {
         builder = builder.position(x, y);
     }
-    builder.build().map_err(|e| e.to_string())
+    let window = builder.build()?;
+    title_bar::attach(&window);
+    Ok(window)
 }
 
 /// Opens a print window for the markup. That window prints itself.
@@ -391,6 +408,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_filter(|label| label == "main")
+                // A state of an older version would bring the title bar back.
+                .with_state_flags(StateFlags::all() - StateFlags::DECORATIONS)
                 .build(),
         )
         .manage(State {
@@ -410,7 +429,9 @@ pub fn run() {
                     .pending
                     .insert("main".into(), paths);
             }
+            app.manage(title_bar::TitleBar::read());
             menu::install(app.handle())?;
+            build_document_window(app.handle(), "main".into(), None)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -442,6 +463,9 @@ pub fn run() {
             start_print,
             take_print,
             set_menu_check,
+            title_bar::title_action,
+            title_bar::show_menu,
+            title_bar::maximize_area,
             smoke_path,
             smoke_report,
             checkpoints::keep_checkpoint,

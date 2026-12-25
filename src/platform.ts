@@ -127,6 +127,50 @@ export function onLeave(handler: () => void) {
   });
 }
 
+export function onFocus(handler: (focused: boolean) => void) {
+  return getCurrentWindow().onFocusChanged(({ payload }) => handler(payload));
+}
+
+export type TitleButton = 'minimize' | 'maximize' | 'close';
+
+/** The buttons that the page draws, by side. The Rust side sets it before the
+    page runs; without it the window has a title bar of its own. */
+export function titleBar() {
+  return (window as { __TITLE_BAR__?: { system: string; left: TitleButton[]; right: TitleButton[] } }).__TITLE_BAR__;
+}
+
+export function dragWindow() {
+  return getCurrentWindow().startDragging();
+}
+
+export function titleAction(action: 'minimize' | 'maximize' | 'double-click') {
+  return invoke<void>('title_action', { action });
+}
+
+export function isMaximized() {
+  return getCurrentWindow().isMaximized();
+}
+
+export function isFullscreen() {
+  return getCurrentWindow().isFullscreen();
+}
+
+/** Opens the menu bar as a menu at a place in the window. */
+export function showMenu(x: number, y: number) {
+  return invoke<void>('show_menu', { x, y });
+}
+
+/** Tells Windows where the maximize button is, for its snap layouts. */
+export function maximizeArea(area: [number, number, number, number] | null) {
+  return invoke<void>('maximize_area', { area });
+}
+
+/** On Windows the system has the mouse over that button: `hover`, `press` or
+    nothing. */
+export function onMaximizeLook(handler: (look: string) => void) {
+  return listen<string>('maximize-look', (event) => handler(event.payload));
+}
+
 export function closeWindow() {
   return getCurrentWindow().close();
 }
