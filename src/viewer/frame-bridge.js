@@ -13,8 +13,7 @@
   so it calls `odr.*` and hears every `odr.on*` callback without this script.
   Only what the renderer does not tell a host is here: the presses and keys
   the window takes, the links and the entries of an archive, whether the caret
-  is in a table, the page of a pdf its buttons act on, and the colour of the
-  canvas.
+  is in a table, and the colour of the canvas.
 
   Plain javascript rather than typescript because it is inlined verbatim: the
   viewer imports it as a string and writes it into the markup before mounting.
@@ -103,60 +102,11 @@
     }
   }
 
-  /*
-    The page of a pdf that the page buttons act on. `odr.getPage` names the
-    first one that reaches into the view, be it by a sliver. Here it is the one
-    pressed or edited last while it is in view, until the reader scrolls on,
-    and else the one that fills most of the view. Of several shown in full, it
-    is the last at the end of the document, the first at its start, and the one
-    in the middle between.
-  */
-  /** @type {Element | null} */
-  var picked = null;
-  function pages() {
-    return Array.prototype.slice.call(document.getElementsByClassName('odr-page'));
-  }
-  /** @param {Element} page */
-  function heightInView(page) {
-    var box = page.getBoundingClientRect();
-    return Math.max(0, Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0));
-  }
-  function targetPage() {
-    var all = pages();
-    if (picked && all.indexOf(picked) >= 0 && heightInView(picked) > 0) return all.indexOf(picked);
-    var heights = all.map(heightInView);
-    var most = Math.max.apply(null, heights);
-    var atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
-    var middle = window.scrollY <= 2 ? 0 : atEnd ? window.innerHeight : window.innerHeight / 2;
-    var found = 0;
-    var nearest = Infinity;
-    all.forEach(function (/** @type {Element} */ page, /** @type {number} */ i) {
-      if (heights[i] < most - 1) return;
-      var box = page.getBoundingClientRect();
-      var away = Math.abs((box.top + box.bottom) / 2 - middle);
-      if (away >= nearest) return;
-      nearest = away;
-      found = i;
-    });
-    return found;
-  }
-  if (odr.annotation) {
-    document.addEventListener('pointerdown', function (event) {
-      var target = /** @type {Element | null} */ (event.target);
-      picked = target && target.closest ? target.closest('.odr-page') : null;
-    }, true);
-    ['wheel', 'touchmove', 'keydown'].forEach(function (type) {
-      document.addEventListener(type, function () { picked = null; }, { capture: true, passive: true });
-    });
-  }
-
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent) return;
     var m = event.data;
     if (!m || m.odrViewer !== true) return;
     if (m.type === 'focusEntry') focusEntry(String(m.path || ''));
-    else if (m.type === 'pickPage') picked = pages()[m.page] || null;
-    else if (m.type === 'targetPage') post({ type: 'answer', id: m.id, value: targetPage() });
   });
 
   // A press in the document closes what the window has open over it, such as the palette.

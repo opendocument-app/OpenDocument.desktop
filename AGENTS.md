@@ -17,6 +17,7 @@ Unsupported formats and rendering bugs belong there, not here.
 src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
 src/viewer/viewer.ts       one window: open, render, tabs, search, zoom, edit, save, print
+src/viewer/overview.ts     the pages, slides or sheets beside the document
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus, recents: everything from Tauri
 src-tauri/src/lib.rs       file access, window routing, print windows, smoke mode
