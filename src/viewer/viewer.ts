@@ -389,8 +389,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let appliedUnsaved = false;
   let canUndo = false;
   let canRedo = false;
-  let marks = 0;
-  let savedMarks = 0;
+  /** Marks and page changes of a pdf that no save carries yet. */
+  let marksDirty = false;
+  /** A save carried marks, so taking one back is a change too. */
+  let marksSaved = false;
+  /** Grows with each change of the marks, to tell one made during a save. */
+  let marksVersion = 0;
   let currentZoom = 1;
   let canFind = false;
   /** The layouts a new slide starts from; a presentation has some. */
@@ -425,7 +429,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const asks = new Map<number, (detail: { value?: any; error?: string }) => void>();
   let nextAsk = 1;
 
-  const dirty = () => editDirty || appliedUnsaved || marks !== savedMarks;
+  const dirty = () => editDirty || appliedUnsaved || marksDirty;
   const hasDocument = () => currentDoc !== null || busy;
 
   /* `*` because the frame has no origin to name. */
@@ -706,7 +710,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     for (const el of slideOnly) el.hidden = slideLayouts.length === 0;
     markGroup.hidden = !canMark;
     pdfPagesGroup.hidden = !(canMark && canArrange);
-    undoBtn.disabled = canMark ? marks === 0 : !canUndo;
+    undoBtn.disabled = !canUndo;
     redoBtn.disabled = !canRedo;
     for (const b of toolBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armedTool));
     signToast.hidden = armedTool !== 'stamp';
@@ -1156,13 +1160,15 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     saveBtn.disabled = true;
     await nextFrame();
     try {
+      const version = marksVersion;
       const { bytes, recalc } = await currentBytes();
       await platform.writeFile(target, bytes);
       source = { bytes, name: platform.baseName(target), path: target };
       platform.rememberRecent(target);
       filename.textContent = source.name;
       appliedUnsaved = false;
-      savedMarks = marks;
+      marksSaved = canMark;
+      marksDirty = marksVersion !== version;
       if (!canMark) {
         call('editing.committed');
         if (staleCount && recalc && Object.values(recalc).some((cells: any) => cells.length)) await renderAgain();
@@ -1199,8 +1205,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     appliedUnsaved = false;
     canUndo = false;
     canRedo = false;
-    marks = 0;
-    savedMarks = 0;
+    marksDirty = false;
+    marksSaved = false;
     armedTool = null;
     signToast.hidden = true;
     canFind = false;
@@ -1487,9 +1493,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         paintFind(detail ?? {});
         break;
       case 'annotationChange':
-        // The count of pending marks after each change. A page moved, turned,
-        // added or removed counts as one.
-        marks = Number(detail?.count) || 0;
+        // `count` only says whether something is pending. After an erase it
+        // can be 0 with an undo left.
+        marksVersion++;
+        marksDirty = marksSaved || Number(detail?.count) > 0;
+        canUndo = detail?.canUndo === true;
         canRedo = detail?.canRedo === true;
         paintChrome();
         break;
@@ -1550,6 +1558,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     return fileType === undefined ? undefined : backend.fileTypes().find((t) => t.fileType === fileType);
   }
 
+  /* The type a file name states by its ending. */
+  function typeNamed(name: string) {
+    const ext = extensionOf(name);
+    return backend.fileTypes().find((t) => t.capabilities?.translateHtml && t.extensions?.includes(ext));
+  }
+
   function blankType(name: string): number | undefined {
     const ext = extensionOf(name);
     return backend.fileTypes().find((t) => t.capabilities?.create && t.extensions?.includes(ext))?.fileType;
@@ -1591,9 +1605,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         detected = undefined;
       }
     }
-    const info = typeInfo(src.bytes ? detected : blank);
-    const editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
-    const markableFormat = Boolean(info?.capabilities?.annotate);
+    let info = typeInfo(src.bytes ? detected : blank);
+    // An encrypted Office file does not say what is inside, so its name does
+    // until the password opens it.
+    if (info?.capabilities?.decrypt && !info.capabilities.translateHtml) info = typeNamed(src.name) ?? info;
+    let editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
 
     const scheme = darken && info?.capabilities?.colorScheme ? enums.HtmlColorScheme.system : enums.HtmlColorScheme.light;
     const options: OpenOptions = {
@@ -1661,6 +1677,17 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       }
     }
     savePassword = password;
+    // The name said something else than what is inside, so the file opens again
+    // with the options for that.
+    if (encrypted && doc.fileType !== info?.fileType) {
+      info = typeInfo(doc.fileType);
+      editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
+      void doc.close();
+      doc = await backend.open(src.bytes!.slice(), { ...options, editable: editableFormat });
+      currentDoc = doc;
+      await doc.decrypt(password ?? '');
+    }
+    const markableFormat = Boolean(info?.capabilities?.annotate);
 
     const answers = async (question: () => Promise<boolean>) => {
       try {
@@ -2554,14 +2581,20 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         if (source?.name !== archive || parents.length) throw new Error('the way back did not reach the archive');
       }
       let saved = '';
-      // Only a document that the window would save. A password-protected
-      // file cannot be saved with its password, so the window offers no save.
+      // Only a document that the window would save.
       if (saveTo && (canEdit || canMark)) {
         const { bytes } = await currentBytes();
         await platform.writeFile(saveTo, bytes);
         const back = await platform.readFile(saveTo);
         if (back.length !== bytes.length) throw new Error(`wrote ${bytes.length} bytes, read ${back.length}`);
         saved = ` saved=${bytes.length}B`;
+        if (encrypted) {
+          const copy = await backend.open(back, {});
+          if (!(await copy.isPasswordEncrypted())) throw new Error('the copy has no password');
+          await copy.decrypt(password ?? '');
+          await copy.close();
+          saved += ' encrypted';
+        }
       }
       return `${source?.name}: views=[${names}] editable=${canEdit} markable=${canMark} searchable=${canFind} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
     },

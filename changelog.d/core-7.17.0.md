@@ -1,0 +1,4 @@
+- Password-protected Office and OpenDocument files can be edited. A save keeps the password.
+- Undo stays available for every change to a PDF.
+- Text typed with an input method, such as Chinese or Japanese, is always saved.
+- More shapes in DOCX, PPTX and XLSX files show, and smaller fixes to spreadsheets and lists.
