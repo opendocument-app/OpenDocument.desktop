@@ -101,7 +101,7 @@ class WasmDocument implements OpenDocument {
   constructor(
     private backend: WasmBackend,
     private handle: number,
-    readonly fileType: number,
+    public fileType: number,
   ) {}
 
   private call<T>(method: string, ...args: unknown[]) {
@@ -111,8 +111,8 @@ class WasmDocument implements OpenDocument {
   isPasswordEncrypted() {
     return this.call<boolean>('isPasswordEncrypted');
   }
-  decrypt(password: string) {
-    return this.call<void>('decrypt', password);
+  async decrypt(password: string) {
+    this.fileType = await this.call<number>('decrypt', password);
   }
   meta() {
     return this.call<Record<string, unknown>>('meta');

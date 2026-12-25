@@ -64,6 +64,8 @@ async function run(message: any): Promise<unknown> {
       if (!document) throw Object.assign(new Error('The document is closed.'), { name: 'Closed' });
       if (!DOCUMENT_CALLS.has(message.method)) throw new Error(`No call ${message.method}.`);
       const result = document[message.method](...message.args);
+      // The type of an encrypted Office file is known only now.
+      if (message.method === 'decrypt') return document.fileType;
       // A call that returns the document itself has nothing to send back.
       return result === document ? undefined : result;
     }

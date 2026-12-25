@@ -58,6 +58,7 @@ export interface Backend {
 
 /** A document that the engine holds open. */
 export interface OpenDocument {
+  /** After a `decrypt`, the type inside. */
   readonly fileType: number;
   isPasswordEncrypted(): Promise<boolean>;
   /** Throws `WrongPassword` for a wrong password. */
