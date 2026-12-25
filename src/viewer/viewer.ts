@@ -21,7 +21,7 @@ import bridgeSource from './frame-bridge.js?raw';
 import { createAutosave } from './autosave';
 import { createOverview, PICTURE_WIDTH, type Change, type Part } from './overview';
 import { paneMarkup, recentItem, toneOf } from './markup';
-import type { Open, PaneEvents } from './shell';
+import type { Elsewhere, PaneEvents } from './shell';
 
 /*
   The most cells that one sheet writes. The markup of a sheet goes into
@@ -234,7 +234,7 @@ export interface ViewerOptions {
       nothing from the open document. */
   keeper: Backend;
   /** On the start screen: opens each document in a pane of its own. */
-  elsewhere?: Open;
+  elsewhere?: Elsewhere;
   /** What the viewer of a document tells the shell. */
   pane?: PaneEvents;
 }
@@ -481,6 +481,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /** The open document is a checkpoint, which its file does not have yet. */
   let restored = false;
+  /** The checkpoint that this document is, from the start of its restore. */
+  let keptId: string | null = null;
   /** The file of the document as it was opened or last saved. */
   let origin: platform.Origin | null = null;
 
@@ -1453,8 +1455,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Opens a checkpoint as the document: not saved yet, and a save goes to the
      original. If the original changed since, a save asks for another place. */
   async function restore(kept: platform.Checkpoint): Promise<void> {
-    if (elsewhere) return elsewhere((v) => v.restore(kept), kept.name);
-    if (!(await mayDiscard())) return;
+    if (elsewhere) return elsewhere.restore(kept);
+    if (keptId === kept.id || !(await mayDiscard())) return;
+    keptId = kept.id;
     let bytes: Uint8Array;
     try {
       bytes = await platform.checkpointBytes(kept.id);
@@ -1529,6 +1532,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     autosave.forget();
     keeper.stop();
     restored = false;
+    keptId = null;
     origin = null;
     passwordAnswer?.(null);
     passwordAnswer = null;
@@ -1929,6 +1933,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   */
   async function open(src: Source, knownPassword: string | null = null, trail: Source[] = [], kept?: platform.Checkpoint) {
     teardown();
+    keptId = kept?.id ?? null;
     parents = trail;
     busy = true;
     setBusy('Starting the engine…');
@@ -2196,7 +2201,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   async function openPath(path: string, position: unknown = null): Promise<void> {
     const name = platform.baseName(path);
-    if (elsewhere) return elsewhere((v) => v.openPath(path, position), name, path);
+    if (elsewhere) return elsewhere.open((v) => v.openPath(path, position), name, path);
     showResult(false);
     setBusy(`Reading ${name}…`);
     let bytes: Uint8Array;
@@ -2223,7 +2228,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   async function openBlank(name: string): Promise<void> {
-    if (elsewhere) return elsewhere((v) => v.openBlank(name), name);
+    if (elsewhere) return elsewhere.open((v) => v.openBlank(name), name);
     await openSafely({ bytes: null, name, path: null });
   }
 
@@ -3111,6 +3116,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     openBlank,
     restore,
     handOver,
+    kept: () => keptId,
     mayDiscard,
     menu,
     highlight,

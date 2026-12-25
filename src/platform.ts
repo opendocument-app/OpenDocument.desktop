@@ -149,9 +149,10 @@ export function tellOpen(paths: string[]) {
 }
 
 /** The path under which this window has the file open, or null. Where another
-    window has it, that window comes to the front, and the answer is empty. */
-export function findOpen(path: string) {
-  return invoke<string | null>('find_open', { path });
+    window has it, that window comes to the front with `hand` to open, or the
+    path, and the answer is empty. */
+export function findOpen(path: string, hand?: string) {
+  return invoke<string | null>('find_open', { path, hand: hand ?? null });
 }
 
 export function onMenu(handler: (id: string) => void) {

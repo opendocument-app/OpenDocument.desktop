@@ -146,13 +146,15 @@ fn tell_open(window: WebviewWindow, state: tauri::State<'_, State>, paths: Vec<S
 }
 
 /// The path under which the calling window has the file open. Where another
-/// window has it, that one shows it, and the answer is empty.
+/// window has it, that one opens `hand`, or shows the file, and the answer is
+/// empty.
 #[tauri::command]
 fn find_open(
     app: AppHandle,
     window: WebviewWindow,
     state: tauri::State<'_, State>,
     path: String,
+    hand: Option<String>,
 ) -> Result<Option<String>, String> {
     refuse_print_window(&window)?;
     let real = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
@@ -169,8 +171,12 @@ fn find_open(
         let (Some(theirs), Some(other)) = (has(label), app.get_webview_window(label)) else {
             continue;
         };
-        app.emit_to(label, "open-paths", vec![theirs.clone()])
-            .map_err(|e| e.to_string())?;
+        app.emit_to(
+            label,
+            "open-paths",
+            vec![hand.unwrap_or_else(|| theirs.clone())],
+        )
+        .map_err(|e| e.to_string())?;
         let _ = other.set_focus();
         return Ok(Some(String::new()));
     }

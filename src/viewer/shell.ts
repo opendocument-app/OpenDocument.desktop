@@ -33,6 +33,9 @@ interface Doc {
   path: string | null;
   dirty: boolean;
   seen: number;
+  loading: boolean;
+  /** The checkpoint it was made for. */
+  kept: string | null;
 }
 
 export interface PaneEvents {
@@ -45,13 +48,20 @@ export interface PaneEvents {
   onNext(step: number): void;
 }
 
-/** Opens something in a pane of its own. A `path` that is open already shows. */
-export type Open = (job: (viewer: Viewer) => Promise<void>, name: string, path?: string) => Promise<void>;
+type Job = (viewer: Viewer) => Promise<void>;
+
+/** What the start screen does with a document. */
+export interface Elsewhere {
+  /** Opens it in a pane of its own. A `path` that is open already shows. */
+  open(job: Job, name: string, path?: string): Promise<void>;
+  /** Opens a checkpoint, in the tab of its file where that is open. */
+  restore(kept: platform.Checkpoint): Promise<void>;
+}
 
 export interface ShellOptions {
   stage: HTMLElement;
   /** The viewer of the start screen; what it opens goes to `elsewhere`. */
-  home(root: HTMLElement, elsewhere: Open): Viewer;
+  home(root: HTMLElement, elsewhere: Elsewhere): Viewer;
   mount(root: HTMLElement, pane: PaneEvents): Viewer;
 }
 
@@ -114,7 +124,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   list.ariaLabel = 'Open documents';
   document.body.append(list);
 
-  const home = mountHome(homeRoot, open);
+  const home = mountHome(homeRoot, { open, restore });
 
   function dot() {
     const el = element('span', 'h-2 w-2 shrink-0 rounded-full bg-primary');
@@ -322,7 +332,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   async function takeMoved(moved: Moved) {
     if (moved.kept) {
       const kept = (await platform.checkpoints()).find((c) => c.id === moved.kept);
-      if (kept) await open((v) => v.restore(kept), kept.name);
+      if (kept) await restore(kept);
     } else if (moved.path) {
       const { path, position } = moved;
       await open((v) => v.openPath(path, position), platform.baseName(path), path);
@@ -420,53 +430,89 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
 
   // One at a time, so the same file twice in a drop is found open.
   let turn: Promise<void> = Promise.resolve();
-  function open(job: (viewer: Viewer) => Promise<void>, name: string, path?: string) {
-    const opened = turn.then(async () => {
-      if (path) {
-        await told;
-        const has = await platform.findOpen(path);
-        // Another window has it, and is in front now.
-        if (has === '') return;
-        const same = has !== null && docs.find((d) => d.path === has);
-        if (same) return show(same);
-      }
-      const root = element('div', '');
-      stage.append(root);
-      const doc: Doc = { root, name, path: path ?? null, dirty: false, seen: Date.now(), viewer: null! };
-      doc.viewer = mount(root, {
-        onDocument(about) {
-          const other = doc.path !== about.path;
-          doc.name = about.name;
-          doc.path = about.path;
-          if (other) tell();
-          if (docs.includes(doc)) paint();
-        },
-        onDirty(dirty) {
-          doc.dirty = dirty;
-          paintTabs();
-          paintTitle();
-        },
-        onTouch: () => touched(doc),
-        onClose: () => void close(doc),
-        onFailed(message, detail) {
-          remove(doc);
-          if (message) {
-            show(null);
-            home.fail(message, detail ?? '');
-          }
-        },
-        onNext: next,
-      });
-      root.querySelector('[data-pane-main]')!.addEventListener('pointerdown', () => touched(doc));
-      root.querySelector('[data-pane-foot]')!.addEventListener('pointerdown', () => touched(doc));
-      docs.push(doc);
-      show(doc);
-      if (path) tell();
-      // The file opens on its own time: a password can take long.
-      void job(doc.viewer);
+  function inTurn(step: () => Promise<void>) {
+    const done = turn.then(step);
+    turn = done.catch((e) => console.error(e));
+    return done;
+  }
+
+  /* The document of that file here, or `away` where another window has it. That
+     window comes to the front, and gets `hand` to open instead of the path. */
+  async function findOpen(path: string, hand?: string) {
+    await told;
+    const has = await platform.findOpen(path, hand);
+    if (has === '') return 'away';
+    return (has !== null && docs.find((d) => d.path === has)) || null;
+  }
+
+  function open(job: Job, name: string, path?: string) {
+    return inTurn(async () => {
+      const same = path ? await findOpen(path) : null;
+      if (same === 'away') return;
+      if (same) show(same);
+      else add(job, name, path ?? null);
     });
-    turn = opened.catch((e) => console.error(e));
-    return opened;
+  }
+
+  function restore(kept: platform.Checkpoint) {
+    return inTurn(async () => {
+      const mine = docs.find((d) => d.kept === kept.id || d.viewer.kept() === kept.id);
+      if (mine) return show(mine);
+      // Another window has it, or it is gone.
+      if (!(await platform.checkpoints()).some((c) => c.id === kept.id)) return home.refresh();
+      const moved: Moved = { name: kept.name, kept: kept.id };
+      const same = kept.path ? await findOpen(kept.path, MOVED_PREFIX + JSON.stringify(moved)) : null;
+      if (same === 'away') return;
+      const job: Job = (v) => v.restore(kept);
+      if (!same) return add(job, kept.name, kept.path, kept.id);
+      show(same);
+      // Changes there stay, and the checkpoint stays in the list.
+      if (same.dirty || same.loading) return;
+      same.kept = kept.id;
+      run(same, job);
+    });
+  }
+
+  /* The file opens on its own time: a password can take long. */
+  function run(doc: Doc, job: Job) {
+    doc.loading = true;
+    void job(doc.viewer).finally(() => (doc.loading = false));
+  }
+
+  function add(job: Job, name: string, path: string | null, kept: string | null = null) {
+    const root = element('div', '');
+    stage.append(root);
+    const doc: Doc = { root, name, path, dirty: false, seen: Date.now(), viewer: null!, loading: false, kept };
+    doc.viewer = mount(root, {
+      onDocument(about) {
+        const other = doc.path !== about.path;
+        doc.name = about.name;
+        doc.path = about.path;
+        if (other) tell();
+        if (docs.includes(doc)) paint();
+      },
+      onDirty(dirty) {
+        doc.dirty = dirty;
+        paintTabs();
+        paintTitle();
+      },
+      onTouch: () => touched(doc),
+      onClose: () => void close(doc),
+      onFailed(message, detail) {
+        remove(doc);
+        if (message) {
+          show(null);
+          home.fail(message, detail ?? '');
+        }
+      },
+      onNext: next,
+    });
+    root.querySelector('[data-pane-main]')!.addEventListener('pointerdown', () => touched(doc));
+    root.querySelector('[data-pane-foot]')!.addEventListener('pointerdown', () => touched(doc));
+    docs.push(doc);
+    show(doc);
+    if (path) tell();
+    run(doc, job);
   }
 
   async function openPaths(paths: string[]) {
