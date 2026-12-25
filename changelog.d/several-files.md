@@ -1,1 +1,2 @@
 - Several files open in one window, as tabs or side by side. Drag a tab out to give it its own window
+- "Open a file…" also works before the first document is open
