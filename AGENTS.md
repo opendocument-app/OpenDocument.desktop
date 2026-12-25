@@ -18,9 +18,11 @@ src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
 src/viewer/viewer.ts       one window: open, render, tabs, search, zoom, edit, save, print
 src/viewer/overview.ts     the pages, slides or sheets beside the document
+src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus, recents: everything from Tauri
 src-tauri/src/lib.rs       file access, window routing, print windows, smoke mode
+src-tauri/src/checkpoints.rs the checkpoints in the data directory of the app
 src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focused window
 ```
 
@@ -37,6 +39,10 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   to the first through the single-instance plugin.
 - **A save writes a temporary file beside the target and renames it over the
   target**, so a failed save never leaves half a document.
+- **A checkpoint never touches the user's file.** Unsaved changes go into a
+  second decode in an engine of its own, and the result into the data directory
+  of the app. A document with a password is kept only encrypted, and its raw
+  changes are never written. A save, a discard and a close remove it.
 - **Print renders the view again** with every part laid out, and a `print-*`
   window shows it as a top-level page. On macOS, Tauri prints only a top-level
   page, not a frame. The print windows get no file access.
