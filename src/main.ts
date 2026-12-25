@@ -2,12 +2,18 @@ import './styles.css';
 
 import { WasmBackend } from './core/wasm-backend';
 import * as platform from './platform';
+import { startShell } from './viewer/shell';
 import { mountViewer } from './viewer/viewer';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('no #app');
 
-const viewer = mountViewer({ root, backend: new WasmBackend(), keeper: new WasmBackend() });
+const backend = new WasmBackend();
+const shell = startShell({
+  stage: root,
+  home: (pane, elsewhere) => mountViewer({ root: pane, backend, keeper: new WasmBackend(), elsewhere }),
+  mount: (root, pane) => mountViewer({ root, backend, keeper: new WasmBackend(), pane }),
+});
 
 const smoke = await platform.smokePath();
 if (smoke) {
@@ -15,10 +21,10 @@ if (smoke) {
   window.addEventListener('error', (e) => errors.push(String(e.message)));
   window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason?.message ?? e.reason)));
   try {
-    await platform.smokeReport(true, await viewer.smoke(smoke.path, smoke.save_to, smoke.password));
+    await platform.smokeReport(true, await shell.smoke(smoke.path, smoke.save_to, smoke.password));
   } catch (e: any) {
     await platform.smokeReport(false, [String(e?.message ?? e), ...errors].join(' | '));
   }
 } else {
-  await platform.onOpenPaths((paths) => void viewer.openPaths(paths));
+  await platform.onOpenPaths((paths) => void shell.openPaths(paths));
 }

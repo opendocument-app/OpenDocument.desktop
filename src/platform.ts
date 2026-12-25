@@ -77,16 +77,16 @@ export function dirName(path: string) {
   return cut > 0 ? path.slice(0, cut) : '';
 }
 
-export async function pickFile(extensions: string[]): Promise<string | null> {
+export async function pickFiles(extensions: string[]): Promise<string[]> {
   const picked = await openDialog({
-    multiple: false,
+    multiple: true,
     directory: false,
     filters: [
       { name: 'Documents', extensions },
       { name: 'All files', extensions: ['*'] },
     ],
   });
-  return typeof picked === 'string' ? picked : null;
+  return picked ? [picked].flat() : [];
 }
 
 /** A path to save to. The extension stays the one of the format; an empty
@@ -138,8 +138,20 @@ export async function onOpenPaths(handler: (paths: string[]) => void) {
   if (launch.length) handler(launch);
 }
 
-export function openWindows(paths: string[]) {
-  return invoke('open_window', { paths });
+/** One new window for each path, or an empty one. `at` is a place on the screen. */
+export function openWindows(paths: string[], at?: [number, number]) {
+  return invoke('open_window', { paths, at: at ?? null });
+}
+
+/** Tells which files this window has open. */
+export function tellOpen(paths: string[]) {
+  return invoke<void>('tell_open', { paths });
+}
+
+/** The path under which this window has the file open, or null. Where another
+    window has it, that window comes to the front, and the answer is empty. */
+export function findOpen(path: string) {
+  return invoke<string | null>('find_open', { path });
 }
 
 export function onMenu(handler: (id: string) => void) {

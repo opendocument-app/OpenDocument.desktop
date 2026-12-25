@@ -1,5 +1,5 @@
 /*
-  The markup of the window, ported from the viewer of the website
+  The markup of a pane of the window, ported from the viewer of the website
   (`src/components/viewer/Chrome.astro`, `AppHome.astro` and `pages/web.astro`).
   The viewer finds every control by its `data-viewer-*` attribute.
 
@@ -213,12 +213,15 @@ function bar() {
 <div class="flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2">
   <div data-viewer-home class="flex h-7 shrink-0 items-center gap-2 font-semibold tracking-tight">
     ${logo('h-7 w-7')}
-    <span class="hidden text-sm sm:inline">OpenDocument&nbsp;Reader</span>
+    <span class="hidden text-sm sm:inline [[data-tabs]_&]:hidden">OpenDocument&nbsp;Reader</span>
   </div>
+  <!-- Where the start screen shows the tabs. -->
+  <div data-shell-tabs class="flex min-w-0 flex-1 empty:hidden"></div>
   <div data-viewer-open hidden class="flex min-w-0 flex-1 items-center gap-3">
-    <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-sheet"></span>
+    <span data-viewer-kind="h-2.5 w-2.5 shrink-0 rounded-full bg-current [[data-tabs]_&]:hidden" class="h-2.5 w-2.5 shrink-0 rounded-full bg-current"></span>
     <button data-viewer-up hidden type="button" class="${round}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
-    <p data-viewer-filename class="min-w-0 flex-1 truncate text-sm font-medium"></p>
+    <p data-viewer-filename class="min-w-0 flex-1 truncate text-sm font-medium [[data-tabs]_&]:hidden"></p>
+    <div data-viewer-tabs class="flex min-w-0 empty:hidden [[data-tabs]_&]:flex-1"></div>
 
     <button data-viewer-find-open hidden type="button" title="Search this document" aria-label="Search this document" aria-expanded="false" class="${round}">${icon('search')}</button>
 
@@ -672,8 +675,7 @@ function panel() {
       </div>
 
       <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col gap-3">
-        <label class="sr-only" for="viewer-password">Password</label>
-        <input data-viewer-password-input id="viewer-password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
+        <input data-viewer-password-input aria-label="Password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
         <div class="flex items-center gap-3">
           <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
           <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
@@ -686,24 +688,24 @@ function panel() {
           hidden
           class="divide-y divide-outline-variant rounded-2xl border border-outline-variant bg-surface-container/50"
         ></ul>
-        <section aria-labelledby="home-new">
-          <h2 id="home-new" class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
+        <section aria-label="New">
+          <h2 class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
           <div class="grid max-w-2xl grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
             ${BLANKS.map(tile).join('')}
           </div>
         </section>
 
-        <section aria-labelledby="home-open">
-          <h2 id="home-open" class="mb-4 text-sm font-medium text-on-surface-variant">Open</h2>
+        <section aria-label="Open">
+          <h2 class="mb-4 text-sm font-medium text-on-surface-variant">Open</h2>
           <div class="flex flex-col items-start gap-4 rounded-2xl border border-outline-variant bg-surface-container/50 p-5 sm:flex-row sm:items-center">
             <button data-viewer-pick type="button" class="flex shrink-0 items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">${icon('folder', 'h-4 w-4')}Open a file…</button>
             <p class="text-sm leading-relaxed text-on-surface-variant">ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more. The file stays on this computer.</p>
           </div>
         </section>
 
-        <section data-viewer-recents hidden aria-labelledby="home-recent">
+        <section data-viewer-recents hidden aria-label="Recent">
           <div class="mb-4 flex items-center justify-between">
-            <h2 id="home-recent" class="text-sm font-medium text-on-surface-variant">Recent</h2>
+            <h2 class="text-sm font-medium text-on-surface-variant">Recent</h2>
             <button data-viewer-recents-clear type="button" class="rounded-full px-2 py-0.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container">Clear</button>
           </div>
           <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-2xl border border-outline-variant"></ul>
@@ -829,20 +831,20 @@ function overviewMenu() {
 </div>`;
 }
 
-export function windowMarkup() {
+/* A pane: the start screen, or a document. Its parts are cells of the grid of
+   the window (see `styles.css`). */
+export function paneMarkup() {
   return `
-${bar()}
-<main class="min-h-0 flex-1">
+<div data-pane-head>${bar()}</div>
+<div data-pane-main class="min-h-0 min-w-0">
   ${panel()}
-  <div data-viewer-result hidden class="flex h-full flex-col">
-    <div class="flex min-h-0 flex-1">
-      ${overview()}
-      <div data-viewer-frame-host class="h-full min-w-0 flex-1 bg-surface-container"></div>
-    </div>
-    ${overviewMenu()}
-${sheets()}
+  <div data-viewer-result hidden class="flex h-full">
+    ${overview()}
+    <div data-viewer-frame-host class="h-full min-w-0 flex-1 bg-surface-container"></div>
   </div>
-</main>`;
+  ${overviewMenu()}
+</div>
+<div data-pane-foot class="min-w-0">${sheets()}</div>`;
 }
 
 /* The viewer fills the type, the name and the folder as text, never as markup. */

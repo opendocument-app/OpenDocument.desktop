@@ -29,6 +29,10 @@ struct Shared {
     ready: HashSet<String>,
     /// The markup that a print window shows, by window label.
     print: HashMap<String, PrintJob>,
+    /// The files that each window has open, by window label.
+    open: HashMap<String, Vec<String>>,
+    /// The document window that had the focus last.
+    front: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -115,20 +119,69 @@ fn take_launch(window: WebviewWindow, state: tauri::State<'_, State>) -> Vec<Str
     shared.pending.remove(window.label()).unwrap_or_default()
 }
 
-/// Opens one new window for each path, or one empty window for no path.
+/// Opens one new window for each path, or one empty window for no path. `at`
+/// is where on the screen, in logical pixels.
 #[tauri::command]
-fn open_window(app: AppHandle, window: WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+fn open_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    paths: Vec<String>,
+    at: Option<(f64, f64)>,
+) -> Result<(), String> {
     refuse_print_window(&window)?;
     if paths.is_empty() {
-        return new_document_window(&app, Vec::new()).map(|_| ());
+        return new_document_window(&app, Vec::new(), at).map(|_| ());
     }
     for path in paths {
-        new_document_window(&app, vec![path])?;
+        new_document_window(&app, vec![path], at)?;
     }
     Ok(())
 }
 
-fn new_document_window(app: &AppHandle, paths: Vec<String>) -> Result<WebviewWindow, String> {
+/// Tells which files the calling window has open.
+#[tauri::command]
+fn tell_open(window: WebviewWindow, state: tauri::State<'_, State>, paths: Vec<String>) {
+    let mut shared = state.shared.lock().unwrap();
+    shared.open.insert(window.label().to_string(), paths);
+}
+
+/// The path under which the calling window has the file open. Where another
+/// window has it, that one shows it, and the answer is empty.
+#[tauri::command]
+fn find_open(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: tauri::State<'_, State>,
+    path: String,
+) -> Result<Option<String>, String> {
+    refuse_print_window(&window)?;
+    let real = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+    let wanted = real(&path);
+    let open = state.shared.lock().unwrap().open.clone();
+    let has = |label: &str| {
+        open.get(label)
+            .and_then(|paths| paths.iter().find(|p| real(p) == wanted))
+    };
+    if let Some(own) = has(window.label()) {
+        return Ok(Some(own.clone()));
+    }
+    for label in open.keys() {
+        let (Some(theirs), Some(other)) = (has(label), app.get_webview_window(label)) else {
+            continue;
+        };
+        app.emit_to(label, "open-paths", vec![theirs.clone()])
+            .map_err(|e| e.to_string())?;
+        let _ = other.set_focus();
+        return Ok(Some(String::new()));
+    }
+    Ok(None)
+}
+
+fn new_document_window(
+    app: &AppHandle,
+    paths: Vec<String>,
+    at: Option<(f64, f64)>,
+) -> Result<WebviewWindow, String> {
     let state = app.state::<State>();
     let label = format!("doc-{}", state.next_window.fetch_add(1, Ordering::Relaxed));
     if !paths.is_empty() {
@@ -139,12 +192,14 @@ fn new_document_window(app: &AppHandle, paths: Vec<String>) -> Result<WebviewWin
             .pending
             .insert(label.clone(), paths);
     }
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("OpenDocument Reader")
         .inner_size(1100.0, 800.0)
-        .min_inner_size(480.0, 360.0)
-        .build()
-        .map_err(|e| e.to_string())
+        .min_inner_size(480.0, 360.0);
+    if let Some((x, y)) = at {
+        builder = builder.position(x, y);
+    }
+    builder.build().map_err(|e| e.to_string())
 }
 
 /// Opens a print window for the markup. That window prints itself.
@@ -235,6 +290,12 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
         .into_values()
         .filter(|w| !w.label().starts_with(PRINT_PREFIX))
         .collect();
+    // Asked before the lock: the answer comes from the main thread, which takes
+    // the lock when a window gets the focus.
+    let focused = windows
+        .iter()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .map(|w| w.label().to_string());
     let state = app.state::<State>();
     let mut shared = state.shared.lock().unwrap();
 
@@ -244,7 +305,12 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
         .collect();
     let target = ready
         .iter()
-        .find(|w| w.is_focused().unwrap_or(false))
+        .find(|w| Some(w.label()) == focused.as_deref())
+        .or_else(|| {
+            ready
+                .iter()
+                .find(|w| Some(w.label()) == shared.front.as_deref())
+        })
         .or_else(|| ready.first())
         .map(|w| w.label().to_string());
 
@@ -262,7 +328,7 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
             .extend(paths);
     } else {
         drop(shared);
-        let _ = new_document_window(app, paths);
+        let _ = new_document_window(app, paths, None);
     }
 }
 
@@ -342,12 +408,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                if !window.label().starts_with(PRINT_PREFIX) {
+                    window.state::<State>().shared.lock().unwrap().front =
+                        Some(window.label().to_string());
+                }
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 let state = window.state::<State>();
                 let mut shared = state.shared.lock().unwrap();
                 shared.ready.remove(window.label());
                 shared.pending.remove(window.label());
                 shared.print.remove(window.label());
+                shared.open.remove(window.label());
                 window
                     .state::<checkpoints::Checkpoints>()
                     .window_gone(window.label());
@@ -358,6 +431,8 @@ pub fn run() {
             write_file,
             take_launch,
             open_window,
+            tell_open,
+            find_open,
             start_print,
             take_print,
             set_menu_check,

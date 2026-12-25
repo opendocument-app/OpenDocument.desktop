@@ -120,3 +120,45 @@ body {
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* The bars above, the documents, and their sheets below. */
+#app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+#app[data-split] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+[data-pane] {
+  display: contents;
+}
+[data-pane-head] {
+  grid-area: 1 / 1 / 2 / -1;
+  min-width: 0;
+}
+[data-pane-main] {
+  grid-area: 2 / 1;
+}
+[data-pane-foot] {
+  grid-area: 3 / 1;
+}
+[data-pane='right'] > [data-pane-main],
+[data-pane='right'] > [data-pane-foot] {
+  grid-column: 2;
+  border-left: 1px solid var(--md-outline-variant);
+}
+[data-pane]:not([data-active]) > [data-pane-head],
+[data-pane='away'] > [data-pane-foot] {
+  display: none;
+}
+/* Not `display: none`, so a document keeps its layout and its place. */
+[data-pane='away'] > [data-pane-main] {
+  visibility: hidden;
+}
+/* The half the toolbar acts on. */
+#app[data-split] [data-pane-main] {
+  border-top: 2px solid transparent;
+}
+#app[data-split] [data-active] > [data-pane-main] {
+  border-top-color: var(--md-primary);
+}
