@@ -175,9 +175,14 @@ export function closeWindow() {
   return getCurrentWindow().close();
 }
 
+/* Without a target, an event for one window reaches the others too. */
+function hear<T>(event: string, handler: (payload: T) => void) {
+  return listen<T>(event, ({ payload }) => handler(payload), { target: getCurrentWindow().label });
+}
+
 /** The files that the operating system gave this window, now and later. */
 export async function onOpenPaths(handler: (paths: string[]) => void) {
-  await listen<string[]>('open-paths', (event) => handler(event.payload));
+  await hear('open-paths', handler);
   const launch = await invoke<string[]>('take_launch');
   if (launch.length) handler(launch);
 }
@@ -200,7 +205,7 @@ export function findOpen(path: string, hand?: string) {
 }
 
 export function onMenu(handler: (id: string) => void) {
-  return listen<string>('menu', (event) => handler(event.payload));
+  return hear('menu', handler);
 }
 
 export function setMenuCheck(id: string, checked: boolean) {
