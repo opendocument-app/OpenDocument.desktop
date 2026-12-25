@@ -18,11 +18,13 @@ src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
 src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
 src/viewer/viewer.ts       one document: open, render, sheets, search, zoom, edit, save, print
+src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's buttons, the menu button
 src/viewer/overview.ts     the pages, slides or sheets beside the document
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus, recents: everything from Tauri
 src-tauri/src/lib.rs       file access, window routing, print windows, smoke mode
+src-tauri/src/title_bar.rs what the system says about title bars, the shortcuts, the snap layouts
 src-tauri/src/checkpoints.rs the checkpoints in the data directory of the app
 src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focused window
 ```
@@ -43,6 +45,15 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   a checkpoint where it has unsaved changes. On macOS the system sends files with
   `RunEvent::Opened`, on Windows and Linux a second launch hands its arguments
   to the first through the single-instance plugin.
+- **The bar of the page is the title bar of a document window.** Its empty room
+  drags the window, so a new control in it is a `button`, and some room stays
+  free at 480 px. On macOS the system's buttons lie over it. On Windows and Linux
+  the page has its own, the menu bar opens from a button, and `title_bar.rs`
+  catches the shortcuts. Print windows keep the title bar of the system.
+- **Every document window is the one in `tauri.conf.json`.** Rust makes them all
+  from it, also `main`, so a setting there is for each.
+- **An event for one window needs a listener with a target.** `hear` in
+  `platform.ts` has it. Without one, the other windows hear it too.
 - **A save writes a temporary file beside the target and renames it over the
   target**, so a failed save never leaves half a document.
 - **A checkpoint never touches the user's file.** Unsaved changes go into a

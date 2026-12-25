@@ -1,0 +1,2 @@
+- The tabs are in the title bar of the window. On Windows and Linux the menu opens from a button beside them
+- On Windows, the keyboard shortcuts also work while you are in a document

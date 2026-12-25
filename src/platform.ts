@@ -168,7 +168,7 @@ export function maximizeArea(area: [number, number, number, number] | null) {
 /** On Windows the system has the mouse over that button: `hover`, `press` or
     nothing. */
 export function onMaximizeLook(handler: (look: string) => void) {
-  return listen<string>('maximize-look', (event) => handler(event.payload));
+  return hear('maximize-look', handler);
 }
 
 export function closeWindow() {

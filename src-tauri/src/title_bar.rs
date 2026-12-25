@@ -75,11 +75,10 @@ impl TitleBar {
 /// shortcuts of its items are caught here: GTK has none for a menu bar that
 /// does not show, and on Windows the web view keeps the keys to itself.
 pub fn attach(window: &WebviewWindow) {
-    #[cfg(not(target_os = "macos"))]
-    let _ = window.hide_menu();
-
     #[cfg(target_os = "linux")]
     {
+        // GTK shows a hidden menu bar again together with its window.
+        let _ = window.remove_menu();
         use gtk::gdk::ModifierType;
         use gtk::glib::Propagation;
         use gtk::prelude::WidgetExt;
@@ -110,6 +109,7 @@ pub fn attach(window: &WebviewWindow) {
     }
     #[cfg(windows)]
     {
+        let _ = window.hide_menu();
         let own = window.clone();
         let _ = window.with_webview(move |view| keys::listen(own, &view.controller()));
     }
