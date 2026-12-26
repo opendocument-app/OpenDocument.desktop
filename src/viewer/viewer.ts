@@ -496,6 +496,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let opening = 0;
   /** It is on its way to another window. */
   let moving = false;
+  /** The user let the changes go, and the document is about to close. */
+  let discarded = false;
   /** The file of the document as it was opened or last saved. */
   let origin: platform.Origin | null = null;
 
@@ -1350,24 +1352,24 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
     A sheet is recalculated before the save. If the page left formula cells
     stale, and the recalculation changed any cell, the sheet renders again,
-    so the page shows what the file holds.
+    so the page shows what the file holds. True where the file has it all.
   */
-  async function saveDocument(as = false) {
-    if (!currentDoc || !source || !(canEdit || canMark)) return;
+  async function saveDocument(as = false): Promise<boolean> {
+    if (!currentDoc || !source || !(canEdit || canMark)) return false;
     const doc = currentDoc;
     showAlert(null);
     const extension = extensionOf(source.name);
     let target = source.path;
     if (as || !target) {
       target = await platform.pickSaveTarget(source.path ?? source.name, extension);
-      if (!target || currentDoc !== doc) return;
+      if (!target || currentDoc !== doc) return false;
     }
     const path = target;
-    await alone(() => (currentDoc === doc ? writeTo(path) : undefined));
+    return (await alone(() => (currentDoc === doc ? writeTo(path) : undefined))) ?? false;
   }
 
-  async function writeTo(target: string) {
-    if (!source) return;
+  async function writeTo(target: string): Promise<boolean> {
+    if (!source) return false;
     const doc = currentDoc;
     saveBtn.disabled = true;
     await nextFrame();
@@ -1375,7 +1377,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const version = marksVersion;
       const { bytes, recalc } = await currentBytes();
       await platform.writeFile(target, bytes);
-      if (currentDoc !== doc) return;
+      if (currentDoc !== doc) return false;
       source = { bytes, name: platform.baseName(target), path: target };
       platform.rememberRecent(target);
       showName();
@@ -1388,16 +1390,18 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       autosave.forget();
       if (dirty()) keepSoon();
       const now = await platform.fileOrigin(target);
-      if (currentDoc !== doc) return;
+      if (currentDoc !== doc) return false;
       origin = source.origin = now;
       if (!canMark) {
         if (staleCount && recalc && Object.values(recalc).some((cells: any) => cells.length)) await renderAgain();
         showUncomputed(recalc);
       }
+      return true;
     } catch (e: any) {
-      if (currentDoc !== doc) return;
+      if (currentDoc !== doc) return false;
       const detail = e?.message || e?.name || String(e) || 'Unknown error.';
       showAlert(`${source.name} could not be saved: ${detail} Your changes are still here.`);
+      return false;
     } finally {
       paintChrome();
     }
@@ -1509,11 +1513,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
      original. If the original changed since, a save asks for another place. */
   async function restore(kept: platform.Checkpoint): Promise<void> {
     if (elsewhere) return elsewhere.restore(kept);
-    if (keptId === kept.id || !(await mayDiscard())) return;
+    if (keptId === kept.id || !(await mayGo())) return;
     keptId = kept.id;
     /* A tab without a document goes, and one that has one stays as it is. */
     const stop = (message: string | null) => {
       keptId = null;
+      stay();
       if (currentDoc) showAlert(message);
       else return failed(message ?? '', '');
     };
@@ -1585,17 +1590,59 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     ]);
   }
 
-  /* True if the changes may go: there are none, or the user said so. */
-  async function mayDiscard() {
+  /*
+    True if the document may go: it has no changes, or a question saved them or
+    let them go. It takes no input from then on, until `stay`.
+  */
+  async function mayGo(): Promise<boolean> {
     if (moving) return false;
-    if (!currentDoc || !dirty()) return true;
-    return platform.confirmDiscard(source?.name ?? 'This document');
+    const doc = currentDoc;
+    if (!doc) return true;
+    // What was typed while a save ran is asked about again.
+    while (dirty() || !(await holdToGo())) {
+      if (currentDoc !== doc) return false;
+      pane?.onAsk();
+      const answer = await platform.askToSave(source?.name ?? 'This document', canEdit || canMark);
+      if (answer === 'cancel' || moving || currentDoc !== doc) return false;
+      if (answer === 'discard') {
+        discarded = root.inert = true;
+        return true;
+      }
+      if (!(await saveDocument())) return false;
+    }
+    return currentDoc === doc;
+  }
+
+  /* Stops the input of a document that is about to go. False where it has
+     changes, also in a cell that is still open, and it goes on. */
+  async function holdToGo() {
+    const focused = document.activeElement === currentFrame;
+    root.inert = true;
+    let clean = true;
+    if (modeOn && canEdit) {
+      const log = await ask('editing.getOperations').catch(() => null);
+      clean = log !== null && !JSON.parse(log).ops.length;
+    } else if (modeOn) {
+      // Its answer comes after what the page had to say before.
+      await ask('getPosition').catch(() => null);
+    }
+    if (clean && !dirty()) return true;
+    stay();
+    if (focused) currentFrame?.focus();
+    return false;
+  }
+
+  /** It does not go after all. */
+  function stay() {
+    if (moving) return;
+    discarded = root.inert = false;
   }
 
   function teardown() {
     // One that did not get to the screen is still there to restore.
     if (restoring) autosave.leave();
     else autosave.forget();
+    stay();
     restoring = false;
     opening++;
     keeper.stop();
@@ -2312,7 +2359,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* Back to the archive the open document came from. */
   async function openParent() {
-    if (!parents.length || !(await mayDiscard())) return;
+    if (!parents.length || !(await mayGo())) return;
     await backToArchive();
   }
 
@@ -3320,7 +3367,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     handOver,
     lookAgain,
     kept: () => keptId,
-    mayDiscard,
+    mayGo,
+    stay,
     menu,
     highlight,
     pick: () => void pickAndOpen(),
@@ -3338,9 +3386,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     },
     /** The document goes out of sight. */
     leave: () => autosave.now(),
-    /** Its changes may go, and the checkpoint of them with it. */
+    /** The window closes. The checkpoint goes too, unless it has something
+     *  that was neither saved nor discarded. */
     async forget() {
-      autosave.forget();
+      if (restoring || (dirty() && !discarded)) autosave.leave();
+      else autosave.forget();
       await dropping;
     },
     dispose() {

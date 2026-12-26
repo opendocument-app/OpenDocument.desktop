@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { message, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 export async function readFile(path: string): Promise<Uint8Array> {
@@ -112,13 +112,16 @@ export async function pickSaveTarget(suggested: string, extension: string): Prom
   return !extension || /\.[^./\\]+$/.test(baseName(picked)) ? picked : `${picked}.${extension}`;
 }
 
-export function confirmDiscard(name: string): Promise<boolean> {
-  return ask(`${name} has changes that are not saved. If you continue, the changes are lost.`, {
+/** What to do with changes nobody saved. The first button is the default, and
+ *  Escape is Cancel. */
+export async function askToSave(name: string, canSave: boolean): Promise<'save' | 'discard' | 'cancel'> {
+  const [yes, no, cancel] = ['Save', 'Discard changes', 'Cancel'];
+  const answer = await message(`${name} has changes that are not saved. If you discard them, they are lost.`, {
     title: 'Unsaved changes',
     kind: 'warning',
-    okLabel: 'Discard changes',
-    cancelLabel: 'Cancel',
+    buttons: canSave ? { yes, no, cancel } : { ok: no, cancel },
   });
+  return answer === yes ? 'save' : answer === no ? 'discard' : 'cancel';
 }
 
 export function setTitle(title: string) {
