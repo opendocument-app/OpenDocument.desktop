@@ -178,7 +178,7 @@ fn find_open(
             vec![hand.unwrap_or_else(|| theirs.clone())],
         )
         .map_err(|e| e.to_string())?;
-        let _ = other.set_focus();
+        bring_up(&other);
         return Ok(Some(String::new()));
     }
     Ok(None)
@@ -287,6 +287,13 @@ fn smoke_report(app: AppHandle, ok: bool, detail: String) {
     app.exit(if ok { 0 } else { 1 });
 }
 
+/// Brings a window to the front, also one that is minimized.
+fn bring_up(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 /// Sends files to a window that can take them. A window that is not ready
 /// keeps them until its frontend asks. With no window, a new one opens.
 fn route_paths(app: &AppHandle, paths: Vec<String>) {
@@ -326,7 +333,7 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
         drop(shared);
         let _ = app.emit_to(&label, "open-paths", paths);
         if let Some(w) = app.get_webview_window(&label) {
-            let _ = w.set_focus();
+            bring_up(&w);
         }
     } else if let Some(w) = windows.first() {
         shared
@@ -379,7 +386,7 @@ pub fn run() {
             let paths = paths_from_args(&args, Path::new(&cwd));
             if paths.is_empty() {
                 if let Some(w) = app.webview_windows().into_values().next() {
-                    let _ = w.set_focus();
+                    bring_up(&w);
                 }
             } else {
                 route_paths(app, paths);
@@ -451,7 +458,9 @@ pub fn run() {
             checkpoints::list_checkpoints,
             checkpoints::read_checkpoint,
             checkpoints::drop_checkpoint,
+            checkpoints::discard_checkpoint,
             checkpoints::hold_checkpoint,
+            checkpoints::free_checkpoint,
             checkpoints::file_origin,
         ])
         .build(tauri::generate_context!())

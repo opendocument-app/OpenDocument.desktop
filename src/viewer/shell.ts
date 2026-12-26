@@ -43,6 +43,8 @@ export interface PaneEvents {
   onDirty(dirty: boolean): void;
   onTouch(): void;
   onClose(): void;
+  /** The document is on the screen, or went from it. */
+  onShown(): void;
   onFailed(message?: string, detail?: string): void;
   /** Ctrl+Tab in the document. */
   onNext(step: number): void;
@@ -129,7 +131,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   function dot() {
     const el = element('span', 'h-2 w-2 shrink-0 rounded-full bg-primary');
     el.setAttribute('role', 'img');
-    el.title = el.ariaLabel = 'Not saved';
+    el.title = el.ariaLabel = 'Unsaved changes';
     return el;
   }
 
@@ -254,7 +256,11 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       root.toggleAttribute('data-tabs', WIDE.matches && docs.length > 1);
       root.querySelector<HTMLElement>('[data-pane-main]')!.inert = !seen;
     }
-    const at = (active?.root ?? homeRoot).querySelector(active ? '[data-viewer-tabs]' : '[data-shell-tabs]');
+    // The bar of a document that still opens, or asks for its password, is not
+    // there yet.
+    const root = active?.root ?? homeRoot;
+    const opened = root.querySelector('[data-viewer-open]:not([hidden])') !== null;
+    const at = root.querySelector(opened ? '[data-viewer-tabs]' : '[data-shell-tabs]');
     if (at && bar.parentElement !== at) at.append(bar);
     paintTabs();
     paintTitle();
@@ -326,7 +332,12 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     if (!moved) return show(doc);
     remove(doc);
     await told;
-    await platform.openWindows([MOVED_PREFIX + JSON.stringify(moved)], at);
+    try {
+      await platform.openWindows([MOVED_PREFIX + JSON.stringify(moved)], at);
+    } catch (e) {
+      console.warn(e);
+      await takeMoved(moved);
+    }
   }
 
   async function takeMoved(moved: Moved) {
@@ -393,7 +404,10 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       showList(false);
       home.pick();
     });
-    list.replaceChildren(title, ...docs.map(rowOf), add);
+    // The one shown, then the last seen. The tabs keep the order they opened in.
+    const seen = (doc: Doc) => (doc === active ? Infinity : doc.seen);
+    const rows = [...docs].sort((a, b) => seen(b) - seen(a) || 0);
+    list.replaceChildren(title, ...rows.map(rowOf), add);
     const box = count.getBoundingClientRect();
     list.style.top = `${box.bottom + 6}px`;
     list.style.left = `${Math.max(8, Math.min(box.right - list.offsetWidth, window.innerWidth - list.offsetWidth - 8))}px`;
@@ -449,8 +463,9 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     return inTurn(async () => {
       const same = path ? await findOpen(path) : null;
       if (same === 'away') return;
-      if (same) show(same);
-      else add(job, name, path ?? null);
+      if (!same) return add(job, name, path ?? null);
+      show(same);
+      if (!same.loading) void same.viewer.lookAgain();
     });
   }
 
@@ -476,7 +491,10 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   /* The file opens on its own time: a password can take long. */
   function run(doc: Doc, job: Job) {
     doc.loading = true;
-    void job(doc.viewer).finally(() => (doc.loading = false));
+    void job(doc.viewer).finally(() => {
+      doc.loading = false;
+      doc.kept = null;
+    });
   }
 
   function add(job: Job, name: string, path: string | null, kept: string | null = null) {
@@ -498,7 +516,12 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       },
       onTouch: () => touched(doc),
       onClose: () => void close(doc),
+      onShown: () => {
+        if (doc === active) paint();
+      },
       onFailed(message, detail) {
+        // Closed while it was opening.
+        if (!docs.includes(doc)) return;
         remove(doc);
         if (message) {
           show(null);

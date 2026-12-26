@@ -64,8 +64,18 @@ export function dropCheckpoint(id: string) {
   return invoke<void>('drop_checkpoint', { id });
 }
 
-export function holdCheckpoint(id: string, held: boolean) {
-  return invoke<void>('hold_checkpoint', { id, held });
+/** Deletes one that no window has open. */
+export function discardCheckpoint(id: string) {
+  return invoke<void>('discard_checkpoint', { id });
+}
+
+/** False where another document has it open. */
+export function holdCheckpoint(id: string) {
+  return invoke<boolean>('hold_checkpoint', { id });
+}
+
+export function freeCheckpoint(id: string) {
+  return invoke<void>('free_checkpoint', { id });
 }
 
 export function baseName(path: string) {
