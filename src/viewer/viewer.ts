@@ -18,7 +18,7 @@
 import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import * as platform from '../platform';
 import bridgeSource from './frame-bridge.js?raw';
-import { recentItem, tabButton, toneOf, windowMarkup } from './markup';
+import { recentItem, toneOf, windowMarkup } from './markup';
 
 /*
   The most cells that one sheet writes. The markup of a sheet goes into
@@ -114,18 +114,15 @@ const PICTURE_SIDE = 12;
   reason and an English message for a console. The host chooses the words.
 */
 const REFUSALS: Record<string, string> = {
-  newLine: 'A line break inside a paragraph is more than an edit can hand back.',
   formula: 'That cell holds a formula that is shared with other cells, so it stays as it is.',
   formulaInput: 'This page cannot take a formula; a number or some text it can.',
   formulaInvalid: 'That formula does not parse, so the cell keeps what it had.',
   array:
     'That cell is part of an array formula, so it stays as it is, and rows and columns cannot be added or removed through it.',
   rich: 'That cell holds more than plain text, so it stays as it is.',
-  shapes: 'That cell holds a drawing, so it stays as it is.',
   readOnly: 'This document cannot be edited.',
   unsupportedEdit: 'That kind of edit is not supported here.',
   range: 'Click into the text first, or select less: an edit cannot reach over a picture or a table.',
-  unnameableEdit: 'That edit landed where the engine cannot name it, so it was not taken.',
   outOfScope: 'That edit reaches past what this page offers.',
   sheetCut: 'That part of the sheet is past what the app shows, so it cannot be edited here.',
   lastPage: 'A presentation keeps at least one slide.',
@@ -268,7 +265,6 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const recentsClearBtn = find<HTMLButtonElement>('recents-clear');
   const result = find('result');
   const frameHost = find('frame-host');
-  const tabsBar = find('tabs');
   const filename = find('filename');
   const upBtn = find<HTMLButtonElement>('up');
   const resetBtn = find<HTMLButtonElement>('reset');
@@ -280,10 +276,13 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const staleNote = find('stale');
   const alertNote = find('alert');
   const penBtn = find<HTMLButtonElement>('pen');
+  const penIcon = find('pen-icon');
+  const penDone = find('pen-done');
   const penEdit = find('pen-edit');
   const penMark = find('pen-mark');
   const saveBtn = find<HTMLButtonElement>('save');
   const printBtn = find<HTMLButtonElement>('print');
+  const strip = find('strip');
   const tools = find('tools');
   const backBtn = find<HTMLButtonElement>('back');
   const groupBtns = all<HTMLButtonElement>('group');
@@ -314,12 +313,16 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const keyedEls = all('key');
   const fontSelect = find<HTMLSelectElement>('font');
   const listsGroup = find('lists');
-  const levelBtns = all<HTMLButtonElement>('level');
+  const indentBtns = all<HTMLButtonElement>('indent');
   const labelSelect = find<HTMLSelectElement>('label');
   const restartBtn = find<HTMLButtonElement>('restart');
   const insertsGroup = find('inserts');
   const insertBtns = all<HTMLButtonElement>('insert');
   const imageInput = find<HTMLInputElement>('image');
+  const drawGroup = find('drawing');
+  const drawBtns = all<HTMLButtonElement>('draw');
+  const penColorInput = find<HTMLInputElement>('pen-color');
+  const penBar = find('pen-bar');
   const commentForm = find<HTMLFormElement>('comment');
   const commentText = find<HTMLInputElement>('comment-text');
   const commentAuthor = find<HTMLInputElement>('comment-author');
@@ -340,13 +343,21 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   const scalePopup = find('scale');
   const scaleStepBtns = all<HTMLButtonElement>('scale-step');
   const scaleLevel = find<HTMLButtonElement>('scale-level');
-  const markGroup = find('mark');
+  const sheetTabs = find('sheets');
+  const sheetList = find('sheet-list');
+  const sheetNewBtn = find<HTMLButtonElement>('sheet-new');
+  const sheetMoreBtn = find<HTMLButtonElement>('sheet-more');
+  const sheetMenu = find('sheet-menu');
+  const sheetMoveBtns = all<HTMLButtonElement>('sheet-move');
+  const sheetDeleteBtn = find<HTMLButtonElement>('sheet-delete');
+  const markGroups = all('mark');
   const toolBtns = all<HTMLButtonElement>('tool');
   const toolColors = all<HTMLInputElement>('tool-color');
   const toolBars = all('tool-bar');
   const history = find('history');
-  const undoBtn = find<HTMLButtonElement>('undo');
-  const redoBtn = find<HTMLButtonElement>('redo');
+  /* In the bar in a narrow window, at the end of the strip in a wide one. */
+  const undoBtns = all<HTMLButtonElement>('undo');
+  const redoBtns = all<HTMLButtonElement>('redo');
   const findOpenBtn = find<HTMLButtonElement>('find-open');
   const findStrip = find('find');
   const findText = find<HTMLInputElement>('find-text');
@@ -371,9 +382,14 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   /** True from the start of an open until a document shows or the panel is back. */
   let busy = false;
 
-  /** The views that the window shows, and the one on screen. */
-  let views: View[] = [];
-  let viewIndex = 0;
+  let spreadsheet = false;
+  /** The page adds, removes and moves sheets: an editable workbook, no csv. */
+  let sheetEdits = false;
+  /** The names of the sheets: the engine's views after the first, and after an
+      edit what the page answers. */
+  let sheetNames: string[] = [];
+  /** The sheet or slide the page shows, from 0, as it reports it. */
+  let pageIndex = 0;
 
   let canEdit = false;
   let canFormat = false;
@@ -384,9 +400,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let armedTool: string | null = null;
   /** What the log of the page holds, as the page reports it. */
   let editDirty = false;
-  /** Edits that went into the engine but not into the file: from a sheet that
-      the tabs left, or before a print. */
+  /** Edits that the page handed over, and no file has yet. */
   let appliedUnsaved = false;
+  /** Of these, the logs that the engine does not have yet. */
+  let taken: string[] = [];
   let canUndo = false;
   let canRedo = false;
   /** Marks and page changes of a pdf that no save carries yet. */
@@ -402,13 +419,16 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let textBoxes = false;
   /** The keys `odr.editing.format` takes in this document. */
   let formatKeys: string[] = [];
+  /** The calls of `odr.editing` this page takes. */
+  let gestures: string[] = [];
+  /** The pen or the eraser of a document, armed until it is pressed again. */
+  let drawing: 'pen' | 'eraser' | null = null;
   /** What can go in at the caret: `picture`, `table`, `comment`. */
   let inserts: string[] = [];
   /** Whether the caret is in a table of a text. */
   let inTable = false;
-  /** The kind and the level of the list the selection is in. */
+  /** The kind of list the selection is in. */
   let list: string | null = null;
-  let listLevel: number | null = null;
   /** Whether the pages of the open pdf can be moved, turned, added and
       removed. Its permissions can refuse that and still take marks. */
   let canArrange = false;
@@ -654,23 +674,24 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   function paintChrome() {
     const changeable = canEdit || canMark;
     penBtn.hidden = !changeable;
-    saveBtn.hidden = !changeable;
+    saveBtn.hidden = !(changeable && (modeOn || dirty()));
     findOpenBtn.hidden = !canFind;
     penEdit.hidden = canMark;
     penMark.hidden = !canMark;
-    const penLabel = canMark
-      ? modeOn
-        ? 'Put the marker down'
-        : canArrange
+    const penLabel = modeOn
+      ? 'Done'
+      : canMark
+        ? canArrange
           ? 'Mark up this PDF, or change its pages'
           : 'Mark up this PDF'
-      : modeOn
-        ? 'Stop editing'
         : 'Edit this document';
     // what to do with the frame, where the strip has no room to say it
     penBtn.title = modeOn ? `${penLabel}. ${editHint()}` : penLabel;
     penBtn.setAttribute('aria-label', penLabel);
     penBtn.setAttribute('aria-pressed', String(modeOn));
+    penIcon.classList.toggle('sm:hidden', modeOn);
+    penDone.hidden = !modeOn;
+    penBtn.classList.toggle('sm:px-3', modeOn);
     penBtn.classList.toggle('bg-primary', modeOn);
     penBtn.classList.toggle('text-on-primary', modeOn);
     penBtn.classList.toggle('border-transparent', modeOn);
@@ -683,8 +704,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
 
     presentBtn.hidden = !canPresent;
     scaleOpenBtn.hidden = textScale === null;
+    // A narrow bar has no room for them beside undo and redo, nor for Print
+    // beside Save.
+    for (const b of [presentBtn, scaleOpenBtn]) b.classList.toggle('max-sm:hidden', modeOn);
+    printBtn.classList.toggle('max-sm:hidden', !saveBtn.hidden);
 
-    tools.hidden = !modeOn;
+    strip.hidden = !modeOn;
     history.hidden = !modeOn;
     if (!modeOn) {
       closePalette();
@@ -692,27 +717,36 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     }
     formatGroup.hidden = !canFormat;
     for (const el of keyedEls) el.hidden = !(el.dataset.viewerKey ?? '').split(' ').some(takes);
-    listsGroup.hidden = !(canFormat && takes('list'));
+    listsGroup.hidden = !(canFormat && (takes('list') || gestures.includes('shiftIndent')));
+    for (const b of indentBtns) b.hidden = !gestures.includes('shiftIndent');
     insertsGroup.hidden = !(canEdit && inserts.length);
     for (const b of insertBtns) b.hidden = !inserts.includes(b.dataset.viewerInsert ?? '');
+    drawGroup.hidden = !(canEdit && gestures.includes('setTool'));
+    drawGroup.dataset.viewerIn = sheet ? 'draw' : 'insert';
+    for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === drawing));
     // a sheet's fill takes the highlight's place
     highlightBtn.hidden = sheet;
     fillBtn.hidden = !sheet;
-    for (const b of paletteOpenBtns) b.hidden = b.dataset.viewerPaletteOpen === (sheet ? 'highlight' : 'fill');
+    for (const b of paletteOpenBtns) {
+      if (toolOf(b) === 'highlight') b.hidden = sheet;
+      if (toolOf(b) === 'fill') b.hidden = !sheet;
+    }
     for (const b of alignBtns) b.hidden = sheet && b.dataset.viewerAlign === 'justify';
-    const textTables = inserts.includes('table');
-    structureGroup.hidden = !(canEdit && (sheet || textTables));
+    // In a text, the rows and columns are those of the table the caret is in.
+    structureGroup.hidden = !(canEdit && (sheet ? gestures.includes('insertRows') : inTable));
     for (const b of structureBtns) {
-      b.disabled = !sheet && !inTable;
       if (b.dataset.viewerStructureCall === 'removeTable') b.hidden = sheet;
     }
     slidesGroup.hidden = !(canEdit && (slideLayouts.length > 0 || textBoxes));
     for (const el of slideOnly) el.hidden = slideLayouts.length === 0;
-    markGroup.hidden = !canMark;
+    paintTabs();
+    for (const el of markGroups) el.hidden = !canMark;
     pdfPagesGroup.hidden = !(canMark && canArrange);
-    undoBtn.disabled = !canUndo;
-    redoBtn.disabled = !canRedo;
-    for (const b of toolBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armedTool));
+    for (const b of undoBtns) b.disabled = !canUndo;
+    for (const b of redoBtns) b.disabled = !canRedo;
+    for (const b of toolBtns) {
+      b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armedTool));
+    }
     signToast.hidden = armedTool !== 'stamp';
     layoutStrip();
     paintTitle();
@@ -747,11 +781,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     not, groups close into their buttons, one at a time, until it does. A group
     button swaps the row for that group's tools and a way back.
   */
-  const COLLAPSE = ['page', 'table', 'insert', 'list', 'slide', 'text'];
+  const COLLAPSE = ['page', 'draw', 'insert', 'list', 'slide', 'table', 'lines', 'text'];
   let openGroup: string | null = null;
 
   function layoutStrip() {
-    if (tools.hidden) return;
+    if (strip.hidden) return;
     const groups = new Set<string>();
     for (const el of groupedEls) if (!el.closest('[hidden]')) groups.add(el.dataset.viewerIn ?? '');
 
@@ -760,7 +794,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       const shown = (group: string) => (open === null ? !closed.has(group) : group === open);
       for (const el of groupedEls) el.style.display = shown(el.dataset.viewerIn ?? '') ? '' : 'none';
       for (const el of wideEls) {
-        el.style.display = open === null && !closed.has(el.dataset.viewerWide ?? '') ? '' : 'none';
+        const group = el.dataset.viewerWide ?? '';
+        el.style.display = open === null && groups.has(group) && !closed.has(group) ? '' : 'none';
       }
       for (const b of groupBtns) b.hidden = !(open === null && closed.has(b.dataset.viewerGroup ?? ''));
       backBtn.hidden = open === null;
@@ -803,6 +838,64 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     );
     const fallback = Math.max(0, slideLayouts.indexOf('Title and Content'));
     layoutSelect.value = picked && Number(picked) < slideLayouts.length ? picked : String(fallback);
+  }
+
+  /*
+    The tabs of a workbook. The page shows one sheet at a time
+    (`pageLayout: single`) and turns to a tab on `setPage`; what it reports
+    back as `pageChange` is what the tabs show as pressed, so a sheet that a
+    search or a link turned to is pressed too. A csv has one sheet and no tab.
+  */
+  function paintTabs() {
+    const changing = canEdit && sheetEdits && modeOn;
+    sheetTabs.hidden = !(sheet && (sheetNames.length > 1 || changing));
+    sheetNewBtn.hidden = sheetMoreBtn.hidden = !changing;
+    if (!changing) showSheetMenu(null);
+    if (sheetTabs.hidden) return;
+    if (sheetList.childElementCount !== sheetNames.length) {
+      sheetList.replaceChildren(
+        ...sheetNames.map((name, i) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.setAttribute('role', 'tab');
+          tab.textContent = name;
+          tab.className =
+            'shrink-0 rounded-md border border-transparent px-2.5 py-0.5 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface aria-selected:border-outline-variant aria-selected:bg-surface aria-selected:text-on-surface';
+          tab.addEventListener('mousedown', (e) => e.preventDefault());
+          tab.addEventListener('click', () => call('setPage', i));
+          // A long press on a touch screen comes as this too.
+          tab.addEventListener('contextmenu', (e) => {
+            if (sheetMoreBtn.hidden) return;
+            e.preventDefault();
+            call('setPage', i);
+            pageIndex = i;
+            paintTabs();
+            showSheetMenu(tab);
+          });
+          return tab;
+        }),
+      );
+    }
+    [...sheetList.children].forEach((tab, i) => {
+      (tab as HTMLElement).textContent = sheetNames[i];
+      if (i === pageIndex && tab.getAttribute('aria-selected') !== 'true') tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      tab.setAttribute('aria-selected', String(i === pageIndex));
+    });
+  }
+
+  /* What moves or deletes the sheet shown, above the tab or the arrow. */
+  function showSheetMenu(from: HTMLElement | null) {
+    sheetMenu.hidden = !from;
+    sheetMoreBtn.setAttribute('aria-expanded', String(from !== null));
+    if (!from) return;
+    for (const b of sheetMoveBtns) {
+      const to = pageIndex + Number(b.dataset.viewerSheetMove);
+      b.disabled = to < 0 || to >= sheetNames.length;
+    }
+    sheetDeleteBtn.disabled = sheetNames.length < 2;
+    const at = from.getBoundingClientRect();
+    sheetMenu.style.bottom = `${window.innerHeight - at.top + 4}px`;
+    sheetMenu.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - sheetMenu.offsetWidth - 8))}px`;
   }
 
   function paintSelection(style: Record<string, unknown>) {
@@ -852,13 +945,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       );
     }
     list = kind;
-    listLevel = typeof style.level === 'number' ? style.level : null;
     const label = style.listLabel ? JSON.stringify(style.listLabel) : '';
     labelSelect.value = [...labelSelect.options].some((o) => o.value === label) ? label : '';
     labelSelect.disabled = list === null;
-    for (const b of levelBtns) {
-      b.disabled = listLevel === null || listLevel + Number(b.dataset.viewerLevel) < 0;
-    }
     restartBtn.disabled = !('listStart' in style) || slideLayouts.length > 0;
     restartBtn.setAttribute('aria-pressed', String(typeof style.listStart === 'number'));
   }
@@ -1116,13 +1205,33 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     not have the edits yet.
   */
   async function applyPageEdits() {
-    if (!currentDoc || canMark || !editDirty) return;
-    const payload = await ask('editing.getOperations');
-    if (!payload) throw new Error('The edits could not be read back.');
-    if (JSON.parse(payload).ops.length) await currentDoc.edit(payload);
-    appliedUnsaved = true;
-    call('editing.committed');
-    editDirty = false;
+    if (!currentDoc || canMark) return;
+    // A cell that is still open does not count as an edit, but it goes along.
+    if (modeOn || editDirty) {
+      const before = appliedUnsaved;
+      appliedUnsaved ||= editDirty;
+      try {
+        await question({ odrViewer: true, type: 'take' });
+      } catch (e) {
+        if (!taken.length) appliedUnsaved = before;
+        throw e;
+      }
+    }
+    const doc = currentDoc;
+    const logs = taken;
+    while (logs.length) {
+      appliedUnsaved = true;
+      await doc.edit(logs[0]);
+      logs.shift();
+    }
+  }
+
+  /* One save or print after the other: each starts with what the engine has. */
+  let last: Promise<unknown> = Promise.resolve();
+  function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
+    const next = last.then(job);
+    last = next.catch(() => {});
+    return next;
   }
 
   /* The bytes of the document with every change of the page. */
@@ -1150,19 +1259,28 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   */
   async function saveDocument(as = false) {
     if (!currentDoc || !source || !(canEdit || canMark)) return;
+    const doc = currentDoc;
     showAlert(null);
     const extension = extensionOf(source.name);
     let target = source.path;
     if (as || !target) {
       target = await platform.pickSaveTarget(source.path ?? source.name, extension);
-      if (!target) return;
+      if (!target || currentDoc !== doc) return;
     }
+    const path = target;
+    await alone(() => (currentDoc === doc ? writeTo(path) : undefined));
+  }
+
+  async function writeTo(target: string) {
+    if (!source) return;
+    const doc = currentDoc;
     saveBtn.disabled = true;
     await nextFrame();
     try {
       const version = marksVersion;
       const { bytes, recalc } = await currentBytes();
       await platform.writeFile(target, bytes);
+      if (currentDoc !== doc) return;
       source = { bytes, name: platform.baseName(target), path: target };
       platform.rememberRecent(target);
       filename.textContent = source.name;
@@ -1170,11 +1288,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       marksSaved = canMark;
       marksDirty = marksVersion !== version;
       if (!canMark) {
-        call('editing.committed');
         if (staleCount && recalc && Object.values(recalc).some((cells: any) => cells.length)) await renderAgain();
         showUncomputed(recalc);
       }
     } catch (e: any) {
+      if (currentDoc !== doc) return;
       const detail = e?.message || e?.name || String(e) || 'Unknown error.';
       showAlert(`${source.name} could not be saved: ${detail} Your changes are still here.`);
     } finally {
@@ -1203,6 +1321,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     editOnReady = false;
     editDirty = false;
     appliedUnsaved = false;
+    taken = [];
     canUndo = false;
     canRedo = false;
     marksDirty = false;
@@ -1214,6 +1333,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     selectedSize = null;
     paintSizeSteps();
     formatKeys = [];
+    gestures = [];
+    drawing = null;
     inserts = [];
     inTable = false;
     canArrange = false;
@@ -1230,8 +1351,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     positionOnReady = null;
     layoutSelect.replaceChildren();
     closePalette();
-    views = [];
-    viewIndex = 0;
+    spreadsheet = false;
+    sheetEdits = false;
+    sheetNames = [];
+    pageIndex = 0;
     showFind(false);
     showAlert(null);
     showStale(0);
@@ -1243,8 +1366,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     entryOnReady = null;
     upBtn.hidden = true;
     frameHost.replaceChildren();
-    tabsBar.replaceChildren();
-    tabsBar.hidden = true;
+    sheetTabs.hidden = true;
+    showSheetMenu(null);
     currentFrame = null;
     zoomBar.hidden = true;
     cutNote.hidden = true;
@@ -1265,75 +1388,60 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   }
 
   /*
-    Spreadsheets show one tab for each sheet. Every other format shows only
-    its "document" view, if it has one. This is what Android does
-    (`CoreLoader.selectViews`).
+    Shows the document in a new frame: its "document" view, or the only one of
+    a file that has none. A workbook has a view per sheet after it, which names
+    the tabs.
   */
-  async function selectViews(doc: OpenDocument): Promise<View[]> {
-    const all = await doc.listViews();
-    const meta = await doc.meta().catch(() => ({}) as Record<string, unknown>);
-    if (meta.documentType === 'spreadsheet') {
-      const sheets = all.filter((v) => v.name !== 'document');
-      if (sheets.length) return sheets;
-    }
-    const whole = all.filter((v) => v.name === 'document');
-    return whole.length ? whole : all.slice(0, 1);
-  }
-
-  function paintTabs() {
-    tabsBar.hidden = views.length < 2;
-    tabsBar.replaceChildren();
-    if (views.length < 2) return;
-    views.forEach((view, i) => {
-      const holder = document.createElement('template');
-      holder.innerHTML = tabButton();
-      const btn = holder.content.firstElementChild as HTMLButtonElement;
-      btn.textContent = view.name;
-      btn.setAttribute('aria-selected', String(i === viewIndex));
-      btn.addEventListener('click', () => void switchView(i));
-      tabsBar.append(btn);
-    });
-  }
-
-  async function renderView(i: number) {
+  async function render(ready?: () => Promise<boolean>) {
     if (!currentDoc) return;
-    const html = (await currentDoc.render(views[i].index)).html;
-    viewIndex = i;
-    editOnReady = modeOn;
+    const doc = currentDoc;
+    const views = await doc.listViews();
+    if (!views.length) throw new Error('The document has nothing to show.');
+    const whole = Math.max(0, views.findIndex((v) => v.name === 'document'));
+    const html = (await doc.render(views[whole].index)).html;
+    if (currentDoc !== doc || (ready && !(await ready()))) return;
+    sheetNames = spreadsheet ? views.filter((_, i) => i !== whole).map((v) => v.name) : [];
+    editOnReady = modeOn || editOnReady;
     modeOn = false;
+    drawing = null;
     editDirty = false;
+    inTable = false;
     canUndo = false;
     canRedo = false;
     showStale(0);
-    showCut(views[i].sheetCut);
-    paintTabs();
+    showCut(views[whole].sheetCut);
     paintChrome();
     mountFrame(html);
   }
 
   /*
-    A new frame for the view on screen, after a save changed what the file
-    holds. The new frame goes to where the reader was once it reports in.
+    A new frame after a save changed what the file holds. The new frame goes to
+    where the reader was once it reports in.
   */
   async function renderAgain() {
     const doc = currentDoc;
     const position = await ask('getPosition').catch(() => null);
     // Not over another document, nor over something typed meanwhile.
     if (currentDoc !== doc || editDirty) return;
-    await renderView(viewIndex);
-    positionOnReady = position;
+    await render(async () => {
+      if (!(await holdStill()) || currentDoc !== doc) return false;
+      positionOnReady = position;
+      return true;
+    });
   }
 
-  /* The edits of the sheet on screen go into the engine before another
-     sheet renders, so no edit is lost. */
-  async function switchView(i: number) {
-    if (i === viewIndex || !currentDoc) return;
-    try {
-      await applyPageEdits();
-      await renderView(i);
-    } catch (e: any) {
-      showAlert(`That sheet could not be shown: ${e?.message ?? e}`);
-    }
+  /* Stops the input of a page without changes, for another to take its place.
+     False where there are changes: they stay, and the page goes on. */
+  async function holdStill() {
+    const frame = currentFrame;
+    if (!frame) return false;
+    const focused = document.activeElement === frame;
+    frame.inert = true;
+    const log = await ask('editing.getOperations').catch(() => null);
+    if (log && !JSON.parse(log).ops.length) return true;
+    frame.inert = false;
+    if (focused) frame.focus();
+    return false;
   }
 
   window.addEventListener('message', (event) => {
@@ -1356,8 +1464,14 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       case 'answer':
         answered(m);
         break;
+      case 'taken':
+        // Kept here and not by who asked: the page does not have them any more.
+        if (JSON.parse(m.value).ops.length) taken.push(m.value);
+        answered(m);
+        break;
       case 'press':
         closePalette();
+        showSheetMenu(null);
         if (!scalePopup.hidden) showScale(false);
         break;
       case 'table':
@@ -1391,20 +1505,25 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   */
   async function onReady(page: any) {
     const frame = currentFrame;
-    const gestures: string[] = page?.editing?.editable === true ? page.editing.gestures : [];
-    const [zoom, scale, layouts] = await Promise.all([
+    const taken: string[] = page?.editing?.editable === true ? page.editing.gestures : [];
+    const [zoom, shown, scale, layouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
+      spreadsheet ? ask('getPage').catch(() => 0) : 0,
       page?.textScale ? ask('getTextScale').catch(() => null) : null,
-      gestures.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
+      taken.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
     if (!frame || currentFrame !== frame) return;
 
     canEdit = canEdit && page?.editing?.editable === true;
+    gestures = taken;
     sheet = page?.sheets === true;
     canFormat = canEdit && gestures.includes('format');
     formatKeys = canFormat ? page.editing.formats : [];
     inserts = Object.keys(INSERTS).filter((what) => gestures.includes(INSERTS[what]));
+    // A csv is one sheet and stays one.
+    sheetEdits = gestures.includes('insertSheet');
     textBoxes = gestures.includes('insertTextBox');
+    pageIndex = Number(shown) || 0;
     slideLayouts = Array.isArray(layouts) ? layouts.map(String) : [];
     paintLayouts();
     canMark = canMark && page?.annotation === true;
@@ -1432,6 +1551,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     readyHook?.();
   }
 
+  function takeSheetNames(names: unknown) {
+    if (!Array.isArray(names) || !names.length) return;
+    sheetNames = names.map(String);
+    paintChrome();
+  }
+
   /*
     What the page posts, rendered with `hostOrigin`: one JSON string of
     `{type, detail}`, the answer to an `ask` or a callback. The page owns the
@@ -1457,6 +1582,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         break;
       case 'editModeChange':
         modeOn = detail?.editing === true;
+        // The page puts the pen away with the mode.
+        if (!modeOn) drawing = null;
         if (detail?.reason) showAlert(REFUSALS[detail.reason] ?? detail.message, 'warn');
         paintChrome();
         break;
@@ -1464,7 +1591,13 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         editDirty = detail?.dirty === true;
         canUndo = detail?.canUndo === true;
         canRedo = detail?.canRedo === true;
+        // An undo can bring back a sheet, or take one.
+        if (sheetEdits) ask('editing.sheetNames').then(takeSheetNames, () => {});
         paintChrome();
+        break;
+      case 'pageChange':
+        pageIndex = Number(detail?.page) || 0;
+        paintTabs();
         break;
       case 'editRefused':
         showAlert(REFUSALS[detail?.reason] ?? detail?.message ?? 'That edit was not taken.', 'warn');
@@ -1625,6 +1758,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       colorScheme: scheme,
       name: src.name,
     };
+    // A workbook shows one sheet at a time, under the tabs.
+    spreadsheet = info?.documentType === enums.DocumentType?.spreadsheet;
+    const single = enums.HtmlPageLayout?.single;
+    if (spreadsheet && single !== undefined) options.pageLayout = single;
     // A text document opens at the size the reader picked last, so it is laid
     // out once. Other formats have no text size and ignore it.
     const scale = keptScale();
@@ -1683,7 +1820,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       info = typeInfo(doc.fileType);
       editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
       void doc.close();
-      doc = await backend.open(src.bytes!.slice(), { ...options, editable: editableFormat });
+      spreadsheet = info?.documentType === enums.DocumentType?.spreadsheet;
+      const again = { ...options, editable: editableFormat };
+      if (spreadsheet && single !== undefined) again.pageLayout = single;
+      else delete again.pageLayout;
+      doc = await backend.open(src.bytes!.slice(), again);
       currentDoc = doc;
       await doc.decrypt(password ?? '');
     }
@@ -1714,8 +1855,6 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     await nextFrame();
 
     try {
-      views = await selectViews(doc);
-      if (!views.length) throw new Error('The document has nothing to show.');
       filename.textContent = src.name;
       const up = parents.at(-1);
       upBtn.hidden = !up;
@@ -1724,7 +1863,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         upBtn.setAttribute('aria-label', upBtn.title);
       }
       showResult(true);
-      await renderView(0);
+      await render();
     } catch (e) {
       const [msg, detail] = friendlyError(e, src.name);
       return failed(msg, detail);
@@ -1875,7 +2014,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     showAlert(null);
     let printDoc: OpenDocument | null = null;
     try {
-      const bytes = dirty() || !source.bytes ? (await currentBytes()).bytes : source.bytes.slice();
+      const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
         lazyLayout: false,
@@ -1887,8 +2026,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         name: source.name,
       });
       if (encrypted && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(savePassword ?? '');
-      const printViews = await selectViews(printDoc);
-      const view = printViews.find((v) => v.name === views[viewIndex]?.name) ?? printViews[0];
+      // Of a workbook, only the sheet shown.
+      const views = await printDoc.listViews();
+      const view =
+        views.find((v) => v.name === (sheetNames[pageIndex] ?? 'document') && (!spreadsheet || v.name !== 'document')) ??
+        views.find((v) => v.name === 'document') ??
+        views[0];
       const html = (await printDoc.render(view.index)).html;
       await platform.startPrint(source.name, withoutScripts(html));
     } catch (e: any) {
@@ -1982,13 +2125,18 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     ...alignBtns,
     ...structureBtns,
     ...slideBtns,
+    sheetNewBtn,
+    sheetMoreBtn,
+    ...sheetMoveBtns,
+    sheetDeleteBtn,
+    ...drawBtns,
     ...toolBtns,
-    ...levelBtns,
+    ...indentBtns,
     restartBtn,
     ...insertBtns,
     ...pdfPageBtns,
-    undoBtn,
-    redoBtn,
+    ...undoBtns,
+    ...redoBtns,
   ]) {
     b.addEventListener('mousedown', keepFocus);
   }
@@ -1996,10 +2144,22 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   fontSelect.addEventListener('change', () => {
     if (fontSelect.value) format({ font: fontSelect.value });
   });
-  for (const b of levelBtns) {
-    b.addEventListener('click', () => {
-      if (listLevel !== null) format({ level: listLevel + Number(b.dataset.viewerLevel) });
-    });
+  // An item of a list moves by a level, any other paragraph by half an inch.
+  for (const b of indentBtns) {
+    b.addEventListener('click', () => call('editing.shiftIndent', Number(b.dataset.viewerIndent) < 0));
+  }
+
+  /* The pen stays on until it is pressed again. The page does not say which
+     tool is armed, so it is asked after each press. */
+  async function arm(tool: 'pen' | 'eraser' | null) {
+    if (tool === 'pen') call('editing.setPen', { color: penColorInput.value, width: `${INK_WIDTH}pt` });
+    call('editing.setTool', tool);
+    drawing = await ask('editing.getTool').catch(() => null);
+    paintChrome();
+  }
+  for (const b of drawBtns) {
+    const tool = b.dataset.viewerDraw as 'pen' | 'eraser';
+    b.addEventListener('click', () => inTurn(() => arm(drawing === tool ? null : tool)));
   }
   labelSelect.addEventListener('change', () => {
     if (labelSelect.value) format({ listLabel: JSON.parse(labelSelect.value) });
@@ -2214,6 +2374,35 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       else call(`editing.${edit}`, {});
     });
   }
+
+  async function moveSheet(step: number) {
+    const to = (await ask('getPage')) + step;
+    if (to >= 0 && to < sheetNames.length) call('editing.moveSheet', { index: to });
+  }
+  sheetNewBtn.addEventListener('click', () => call('editing.insertSheet', {}));
+  sheetMoreBtn.addEventListener('click', (e) => {
+    showSheetMenu(sheetMenu.hidden ? sheetMoreBtn : null);
+    if (e.detail === 0) sheetMenu.querySelector<HTMLButtonElement>('button:enabled')?.focus();
+  });
+  for (const b of sheetMoveBtns) {
+    b.addEventListener('click', () => {
+      showSheetMenu(null);
+      inTurn(() => moveSheet(Number(b.dataset.viewerSheetMove)));
+    });
+  }
+  sheetDeleteBtn.addEventListener('click', () => {
+    showSheetMenu(null);
+    call('editing.removeSheet', {});
+  });
+  document.addEventListener('mousedown', (e) => {
+    const target = e.target as Node;
+    if (!sheetMenu.contains(target) && !sheetMoreBtn.contains(target)) showSheetMenu(null);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || sheetMenu.hidden) return;
+    showSheetMenu(null);
+    sheetMoreBtn.focus();
+  });
   sizeSelect.addEventListener('change', () => {
     if (sizeSelect.value) format({ size: sizeSelect.value });
   });
@@ -2225,65 +2414,45 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   new ResizeObserver(() => layoutStrip()).observe(tools);
   for (const b of toolBtns) b.addEventListener('click', () => sendTool(b.dataset.viewerTool ?? 'highlight'));
 
-  /* A colour control: a picker over a bar in its colour. See the website
-     viewer for why a second press closes the picker this way. */
-  function colourControl(input: HTMLInputElement, bar: HTMLElement | undefined, apply: () => void) {
-    let isOpen = false;
-    let applied = input.value;
-    const paint = () => {
-      if (bar) bar.style.background = input.value;
-    };
-    paint();
-    input.addEventListener('input', paint);
-    input.addEventListener('change', () => {
-      if (input.value === applied) return;
-      applied = input.value;
-      apply();
-    });
-    input.addEventListener('click', (e) => {
-      if (!isOpen) {
-        isOpen = true;
-        applied = input.value;
-        return;
-      }
-      e.preventDefault();
-      isOpen = false;
-      input.type = 'text';
-      input.type = 'color';
-      input.blur();
-      input.dispatchEvent(new Event('change'));
-    });
-    input.addEventListener('blur', () => {
-      isOpen = false;
-    });
-    return paint;
-  }
-
   /*
     The colour tools of a document. A press puts the colour of the tool's bar
     on the selection, or the word at the caret; the highlight and the fill
     take theirs off again where the selection has them. The arrow opens the
     palette, whose Other color... is the browser's picker in the input.
   */
-  const colourTools = {
+  const colourTools: Record<string, { input: HTMLInputElement; bar: HTMLElement; none?: string }> = {
     color: { input: colorInput, bar: colorBar, none: 'Automatic' },
     highlight: { input: highlightColorInput, bar: highlightBar, none: 'No highlight' },
     fill: { input: fillColorInput, bar: fillBar, none: 'No fill' },
-  } as const;
-  type ColourTool = keyof typeof colourTools;
+    pen: { input: penColorInput, bar: penBar },
+  };
+  // A mark of a pdf always has a colour, and so has the pen.
+  for (const input of toolColors) {
+    const tool = input.dataset.viewerToolColor ?? '';
+    const bar = toolBars.find((b) => b.dataset.viewerToolBar === tool);
+    if (bar) colourTools[`mark:${tool}`] = { input, bar };
+  }
+  /** The tool an arrow is for: a pdf has a highlight of its own. */
+  function toolOf(b: HTMLElement) {
+    const name = b.dataset.viewerPaletteOpen ?? '';
+    return b.closest('[data-viewer-mark]') ? `mark:${name}` : name;
+  }
 
   const paintBars = () => {
     for (const { input, bar } of Object.values(colourTools)) bar.style.background = input.value;
   };
   paintBars();
 
-  function applyColour(tool: ColourTool, hex: string | null) {
+  function applyColour(tool: string, hex: string | null) {
     if (hex) {
       colourTools[tool].input.value = hex;
       rememberColour(hex);
       paintBars();
     }
-    format({ [tool]: hex });
+    if (tool.startsWith('mark:')) sendTool(tool.slice(5), true);
+    // The pen takes the colour at once, and a colour picked for it arms it.
+    else if (tool === 'pen') inTurn(() => arm('pen'));
+    else format({ [tool]: hex });
   }
 
   textColorBtn.addEventListener('click', () => applyColour('color', colorInput.value));
@@ -2297,10 +2466,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     );
   }
   for (const [tool, { input }] of Object.entries(colourTools)) {
-    input.addEventListener('change', () => applyColour(tool as ColourTool, input.value));
+    input.addEventListener('change', () => applyColour(tool, input.value));
   }
   for (const b of paletteOpenBtns) {
-    b.addEventListener('click', (e) => openPalette(b.dataset.viewerPaletteOpen as ColourTool, b, e.detail === 0));
+    b.addEventListener('click', (e) => openPalette(toolOf(b), b, e.detail === 0));
   }
 
   const RECENT_KEY = 'odr-recent-colors';
@@ -2327,14 +2496,15 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   /*
     The palette under the arrow of `tool`: the colours picked last, the
     colours the page states once it has listed them, the apps' forty, no
-    colour where the tool can take it off, and the browser's picker.
+    colour where the tool can take it off, and the browser's picker. A pdf mark's
+    colour marks a selection once, or recolours the tool if it is armed.
   */
-  let paletteTool: ColourTool | null = null;
+  let paletteTool: string | null = null;
 
   /** The arrow that opened the palette, which the keyboard goes back to. */
   let paletteOpener: HTMLElement | null = null;
 
-  function openPalette(tool: ColourTool, from: HTMLElement, fromKeyboard: boolean) {
+  function openPalette(tool: string, from: HTMLElement, fromKeyboard: boolean) {
     if (paletteTool === tool && !palette.hidden) {
       closePalette();
       return;
@@ -2349,10 +2519,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       return b;
     };
     const recent = recentColours();
+    const { none } = colourTools[tool];
     palette.replaceChildren(
       ...(recent.length ? [paletteSection('Recent colors', recent.map((hex) => ({ hex, name: hex })))] : []),
       paletteSection('Colors', PALETTE),
-      row(colourTools[tool].none, () => pickColour(null)),
+      ...(none ? [row(none, () => pickColour(null))] : []),
       row('Other color…', () => {
         closePalette();
         const input = colourTools[tool].input;
@@ -2439,13 +2610,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   // a click into the document is the frame's, which reports it as `press`; and the palette
   // stays where it opened, so a scroll closes it
   window.addEventListener('scroll', () => closePalette(), { capture: true, passive: true });
-  for (const input of toolColors) {
-    const tool = input.dataset.viewerToolColor ?? '';
-    const bar = toolBars.find((b) => b.dataset.viewerToolBar === tool);
-    colourControl(input, bar, () => sendTool(tool, true));
-  }
-  undoBtn.addEventListener('click', () => call(canMark ? 'annotation.undo' : 'editing.undo'));
-  redoBtn.addEventListener('click', () => call(canMark ? 'annotation.redo' : 'editing.redo'));
+  for (const b of undoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.undo' : 'editing.undo'));
+  for (const b of redoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.redo' : 'editing.redo'));
 
   findOpenBtn.addEventListener('click', () => showFind(findStrip.hidden === true));
   findCloseBtn.addEventListener('click', () => showFind(false));
@@ -2566,11 +2732,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         readyHook = null;
       };
       await shown(async () => openSafely({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, password));
-      const names = views.map((v) => v.name).join('|');
+      const names = (sheetNames.length ? sheetNames : ['document']).join('|');
       // An archive opens its first entry as a click on it does, and goes back.
       let entry = '';
       if (isArchive && currentDoc) {
-        const listing = new DOMParser().parseFromString((await currentDoc.render(views[viewIndex].index)).html, 'text/html');
+        const listing = new DOMParser().parseFromString((await currentDoc.render(0)).html, 'text/html');
         const first = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
         if (!first) throw new Error('the archive lists no entry');
         const archive = source?.name;
