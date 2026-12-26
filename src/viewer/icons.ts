@@ -51,7 +51,8 @@ export const ICONS = {
      is Draw's. */
   signature: 'M3 21h18M4 11l4 4M8 11l-4 4M12 17l1-3 6.5-6.5a1.4 1.4 0 0 1 2 2L15 16l-3 1Z',
   // The pages of a pdf: the group, one turned, one added, one taken out.
-  page: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  // The overview: pages in rows.
+  pages: 'M4 4h6v7H4zM14 4h6v7h-6zM4 14h6v7H4zM14 14h6v7h-6z',
   pageRotate: 'M4 10h10v11H4zM10 4h5a5 5 0 0 1 5 5v3M17 9.5l3 3 3-3',
   pageAdd: 'M13 21H5V3h8l4 4v4M13 3v4h4M18 15v6M15 18h6',
   pageDelete: 'M13 21H5V3h8l4 4v4M13 3v4h4M16 16l5 5M21 16l-5 5',
