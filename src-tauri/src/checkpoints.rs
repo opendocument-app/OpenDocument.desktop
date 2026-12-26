@@ -123,7 +123,19 @@ pub fn keep_log(
     log: String,
 ) -> Result<(), String> {
     refuse_print_window(&window)?;
-    write_atomically(&path_of(&app, &id, "log")?, log.as_bytes()).map_err(|e| e.to_string())
+    let path = path_of(&app, &id, "log")?;
+    write_atomically(&path, log.as_bytes()).map_err(|e| e.to_string())?;
+    if app
+        .state::<Checkpoints>()
+        .0
+        .lock()
+        .unwrap()
+        .dropped
+        .contains(&id)
+    {
+        let _ = fs::remove_file(&path);
+    }
+    Ok(())
 }
 
 /// What there is to restore: every checkpoint that no window has open.
@@ -142,7 +154,15 @@ pub fn list_checkpoints(app: AppHandle, window: WebviewWindow) -> Result<Vec<Val
                 .is_ok_and(|d| d > KEPT_FOR)
         });
         if old {
-            let _ = fs::remove_file(&path);
+            let state = app.state::<Checkpoints>();
+            let ids = state.0.lock().unwrap();
+            if !path
+                .file_stem()
+                .and_then(|id| id.to_str())
+                .is_some_and(|id| ids.held.contains_key(id))
+            {
+                let _ = fs::remove_file(&path);
+            }
             continue;
         }
         if path.extension().is_none_or(|e| e != "checkpoint") {
@@ -177,33 +197,54 @@ pub fn read_checkpoint(
     Ok(Response::new(content.split_off(line + 1)))
 }
 
+/// Deletes the checkpoint of a document that the calling window has open.
 #[tauri::command]
 pub fn drop_checkpoint(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), String> {
     refuse_print_window(&window)?;
-    for extension in ["checkpoint", "log"] {
-        let _ = fs::remove_file(path_of(&app, &id, extension)?);
-    }
+    remove(&app, &mut app.state::<Checkpoints>().0.lock().unwrap(), id)
+}
+
+/// Deletes a checkpoint, unless a window has it open.
+#[tauri::command]
+pub fn discard_checkpoint(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), String> {
+    refuse_print_window(&window)?;
     let state = app.state::<Checkpoints>();
     let mut ids = state.0.lock().unwrap();
+    if ids.held.contains_key(&id) {
+        return Ok(());
+    }
+    remove(&app, &mut ids, id)
+}
+
+fn remove(app: &AppHandle, ids: &mut Ids, id: String) -> Result<(), String> {
+    for extension in ["checkpoint", "log"] {
+        let _ = fs::remove_file(path_of(app, &id, extension)?);
+    }
     ids.held.remove(&id);
     ids.dropped.insert(id);
     Ok(())
 }
 
-/// Says whether the calling window has the checkpoint open.
+/// Says that the calling window has the checkpoint open. False where a document
+/// has it already.
 #[tauri::command]
 pub fn hold_checkpoint(
     window: WebviewWindow,
     state: tauri::State<'_, Checkpoints>,
     id: String,
-    held: bool,
-) {
+) -> bool {
     let mut ids = state.0.lock().unwrap();
-    if held {
-        ids.held.insert(id, window.label().to_string());
-    } else {
-        ids.held.remove(&id);
+    if ids.held.contains_key(&id) {
+        return false;
     }
+    ids.held.insert(id, window.label().to_string());
+    true
+}
+
+/// The calling window has the checkpoint open no more.
+#[tauri::command]
+pub fn free_checkpoint(state: tauri::State<'_, Checkpoints>, id: String) {
+    state.0.lock().unwrap().held.remove(&id);
 }
 
 /// The size and the modification time of a file, to tell if it changed.

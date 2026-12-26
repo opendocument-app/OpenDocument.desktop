@@ -41,7 +41,8 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   never moves in the page, because a frame that moves loads again. The documents
   of a window share the engine; each has its own one for checkpoints.
 - **A file joins the front window as a tab.** A file that is open somewhere
-  shows there. A tab that is dragged out goes to a new window as its file, or as
+  shows there, and loads again if it changed on the disk. With unsaved changes
+  it stays, and a save asks for another place. A tab that is dragged out goes to a new window as its file, or as
   a checkpoint where it has unsaved changes. On macOS the system sends files with
   `RunEvent::Opened`, on Windows and Linux a second launch hands its arguments
   to the first through the single-instance plugin.
@@ -59,7 +60,10 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 - **A checkpoint never touches the user's file.** Unsaved changes go into a
   second decode in an engine of its own, and the result into the data directory
   of the app. A document with a password is kept only encrypted, and its raw
-  changes are never written. A save, a discard and a close remove it.
+  changes are never written. A save, a discard and a close remove it, but
+  nothing removes one that another document has open.
+- **The page keeps the ids of its first render.** Its logs apply to the file as
+  it was opened, never to what a save wrote.
 - **Print renders the view again** with every part laid out, and a `print-*`
   window shows it as a top-level page. On macOS, Tauri prints only a top-level
   page, not a frame. The print windows get no file access.
