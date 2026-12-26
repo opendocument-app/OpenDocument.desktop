@@ -43,6 +43,8 @@ export interface PaneEvents {
   onDirty(dirty: boolean): void;
   onTouch(): void;
   onClose(): void;
+  /** It asks what to do with its changes, so it has to be seen. */
+  onAsk(): void;
   /** The document is on the screen, or went from it. */
   onShown(): void;
   onFailed(message?: string, detail?: string): void;
@@ -291,14 +293,12 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   /** The documents whose question is on the screen. */
   const asking = new Set<Doc>();
 
-  /* True if the changes of the document may go. It shows while it asks. */
+  /* True if the document may go, after a question where it has changes. */
   async function mayGo(doc: Doc) {
-    if (!doc.dirty) return true;
     if (asking.has(doc)) return false;
-    if (doc !== active) show(doc);
     asking.add(doc);
     try {
-      return await doc.viewer.mayDiscard();
+      return await doc.viewer.mayGo();
     } finally {
       asking.delete(doc);
     }
@@ -518,6 +518,9 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       },
       onTouch: () => touched(doc),
       onClose: () => void close(doc),
+      onAsk: () => {
+        if (doc !== active) show(doc);
+      },
       onShown: () => {
         if (doc === active) paint();
       },
@@ -590,13 +593,27 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     drop: (paths) => void openPaths(paths),
   });
 
+  let closing = false;
   void platform.onCloseRequested(async () => {
-    // The questions can wait long, so what there is goes first.
-    for (const doc of docs) doc.viewer.leave();
-    // All are asked before the first checkpoint goes.
-    for (const doc of [...docs]) if (!(await mayGo(doc))) return false;
-    await Promise.all(docs.map((doc) => doc.viewer.forget()));
-    return true;
+    if (closing) return false;
+    closing = true;
+    let goes = false;
+    try {
+      // The questions can wait long, so what there is goes first.
+      for (const doc of docs) doc.viewer.leave();
+      // All are asked before the first discarded one loses its checkpoint. One
+      // that was asked takes no input any more. A file can still open meanwhile.
+      const asked = new Set<Doc>();
+      for (let doc; (doc = docs.find((d) => !asked.has(d))); asked.add(doc)) {
+        if (!(await mayGo(doc))) return false;
+      }
+      await Promise.all(docs.map((doc) => doc.viewer.forget()));
+      goes = true;
+    } finally {
+      closing = false;
+      if (!goes) for (const doc of docs) doc.viewer.stay();
+    }
+    return goes;
   });
   void platform.onLeave(() => {
     for (const doc of docs) doc.viewer.leave();
