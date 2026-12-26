@@ -469,6 +469,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let positionOnReady: unknown = null;
   /** What the logs of the page apply to: the file as it was opened. */
   let logBase: Uint8Array | null = null;
+  /** The mime type of what is open. */
+  let kind: string | undefined;
   /** How the document opened, for a second decode. */
   let opened: { options: OpenOptions; blank: number | undefined } | null = null;
   /** The logs that the engine has, in order. */
@@ -1430,7 +1432,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       edits,
       marks,
       password: encrypted ? (savePassword ?? '') : null,
-      about: { name: source.name, path: source.path, origin, position },
+      about: { name: source.name, kind, path: source.path, origin, position },
     };
   }
 
@@ -2002,6 +2004,15 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     return fileType === undefined ? undefined : backend.fileTypes().find((t) => t.fileType === fileType);
   }
 
+  /* Whether a checkpoint is still of the kind it was made of. A damaged one can
+     pass as plain text. Edits can turn a csv into plain text, so any text will
+     do for a text. */
+  function sameKind(kind: string | undefined, info: ReturnType<typeof typeInfo>) {
+    if (!kind || info?.mimeTypes?.[0] === kind) return true;
+    const text = backend.enums().FileCategory.text;
+    return info?.category === text && backend.fileTypes().some((t) => t.category === text && t.mimeTypes?.[0] === kind);
+  }
+
   /* The type a file name states by its ending. */
   function typeNamed(name: string) {
     const ext = extensionOf(name);
@@ -2157,6 +2168,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       currentDoc = doc;
       await doc.decrypt(password ?? '');
     }
+    if (kept && !sameKind(kept.kind, info)) return failed(NOT_RESTORED, '');
+    kind = info?.mimeTypes?.[0];
     const markableFormat = Boolean(info?.capabilities?.annotate);
 
     const answers = async (question: () => Promise<boolean>) => {
