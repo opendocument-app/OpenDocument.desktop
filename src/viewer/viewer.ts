@@ -400,8 +400,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let armedTool: string | null = null;
   /** What the log of the page holds, as the page reports it. */
   let editDirty = false;
-  /** Edits that went into the engine but not into the file, before a print. */
+  /** Edits that the page handed over, and no file has yet. */
   let appliedUnsaved = false;
+  /** Of these, the logs that the engine does not have yet. */
+  let taken: string[] = [];
   let canUndo = false;
   let canRedo = false;
   /** Marks and page changes of a pdf that no save carries yet. */
@@ -1203,13 +1205,33 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     not have the edits yet.
   */
   async function applyPageEdits() {
-    if (!currentDoc || canMark || !editDirty) return;
-    const payload = await ask('editing.getOperations');
-    if (!payload) throw new Error('The edits could not be read back.');
-    if (JSON.parse(payload).ops.length) await currentDoc.edit(payload);
-    appliedUnsaved = true;
-    call('editing.committed');
-    editDirty = false;
+    if (!currentDoc || canMark) return;
+    // A cell that is still open does not count as an edit, but it goes along.
+    if (modeOn || editDirty) {
+      const before = appliedUnsaved;
+      appliedUnsaved ||= editDirty;
+      try {
+        await question({ odrViewer: true, type: 'take' });
+      } catch (e) {
+        if (!taken.length) appliedUnsaved = before;
+        throw e;
+      }
+    }
+    const doc = currentDoc;
+    const logs = taken;
+    while (logs.length) {
+      appliedUnsaved = true;
+      await doc.edit(logs[0]);
+      logs.shift();
+    }
+  }
+
+  /* One save or print after the other: each starts with what the engine has. */
+  let last: Promise<unknown> = Promise.resolve();
+  function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
+    const next = last.then(job);
+    last = next.catch(() => {});
+    return next;
   }
 
   /* The bytes of the document with every change of the page. */
@@ -1237,19 +1259,28 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   */
   async function saveDocument(as = false) {
     if (!currentDoc || !source || !(canEdit || canMark)) return;
+    const doc = currentDoc;
     showAlert(null);
     const extension = extensionOf(source.name);
     let target = source.path;
     if (as || !target) {
       target = await platform.pickSaveTarget(source.path ?? source.name, extension);
-      if (!target) return;
+      if (!target || currentDoc !== doc) return;
     }
+    const path = target;
+    await alone(() => (currentDoc === doc ? writeTo(path) : undefined));
+  }
+
+  async function writeTo(target: string) {
+    if (!source) return;
+    const doc = currentDoc;
     saveBtn.disabled = true;
     await nextFrame();
     try {
       const version = marksVersion;
       const { bytes, recalc } = await currentBytes();
       await platform.writeFile(target, bytes);
+      if (currentDoc !== doc) return;
       source = { bytes, name: platform.baseName(target), path: target };
       platform.rememberRecent(target);
       filename.textContent = source.name;
@@ -1257,11 +1288,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       marksSaved = canMark;
       marksDirty = marksVersion !== version;
       if (!canMark) {
-        call('editing.committed');
         if (staleCount && recalc && Object.values(recalc).some((cells: any) => cells.length)) await renderAgain();
         showUncomputed(recalc);
       }
     } catch (e: any) {
+      if (currentDoc !== doc) return;
       const detail = e?.message || e?.name || String(e) || 'Unknown error.';
       showAlert(`${source.name} could not be saved: ${detail} Your changes are still here.`);
     } finally {
@@ -1290,6 +1321,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     editOnReady = false;
     editDirty = false;
     appliedUnsaved = false;
+    taken = [];
     canUndo = false;
     canRedo = false;
     marksDirty = false;
@@ -1360,19 +1392,20 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     a file that has none. A workbook has a view per sheet after it, which names
     the tabs.
   */
-  async function render() {
+  async function render(ready?: () => Promise<boolean>) {
     if (!currentDoc) return;
     const doc = currentDoc;
     const views = await doc.listViews();
     if (!views.length) throw new Error('The document has nothing to show.');
     const whole = Math.max(0, views.findIndex((v) => v.name === 'document'));
     const html = (await doc.render(views[whole].index)).html;
-    if (currentDoc !== doc) return;
+    if (currentDoc !== doc || (ready && !(await ready()))) return;
     sheetNames = spreadsheet ? views.filter((_, i) => i !== whole).map((v) => v.name) : [];
     editOnReady = modeOn || editOnReady;
     modeOn = false;
     drawing = null;
     editDirty = false;
+    inTable = false;
     canUndo = false;
     canRedo = false;
     showStale(0);
@@ -1390,8 +1423,25 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     const position = await ask('getPosition').catch(() => null);
     // Not over another document, nor over something typed meanwhile.
     if (currentDoc !== doc || editDirty) return;
-    await render();
-    positionOnReady = position;
+    await render(async () => {
+      if (!(await holdStill()) || currentDoc !== doc) return false;
+      positionOnReady = position;
+      return true;
+    });
+  }
+
+  /* Stops the input of a page without changes, for another to take its place.
+     False where there are changes: they stay, and the page goes on. */
+  async function holdStill() {
+    const frame = currentFrame;
+    if (!frame) return false;
+    const focused = document.activeElement === frame;
+    frame.inert = true;
+    const log = await ask('editing.getOperations').catch(() => null);
+    if (log && !JSON.parse(log).ops.length) return true;
+    frame.inert = false;
+    if (focused) frame.focus();
+    return false;
   }
 
   window.addEventListener('message', (event) => {
@@ -1412,6 +1462,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         }
         break;
       case 'answer':
+        answered(m);
+        break;
+      case 'taken':
+        // Kept here and not by who asked: the page does not have them any more.
+        if (JSON.parse(m.value).ops.length) taken.push(m.value);
         answered(m);
         break;
       case 'press':
@@ -1959,7 +2014,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     showAlert(null);
     let printDoc: OpenDocument | null = null;
     try {
-      const bytes = dirty() || !source.bytes ? (await currentBytes()).bytes : source.bytes.slice();
+      const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
         lazyLayout: false,

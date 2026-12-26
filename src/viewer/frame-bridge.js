@@ -157,7 +157,23 @@
     if (m.type === 'focusEntry') focusEntry(String(m.path || ''));
     else if (m.type === 'pickPage') picked = pages()[m.page] || null;
     else if (m.type === 'targetPage') post({ type: 'answer', id: m.id, value: targetPage() });
+    else if (m.type === 'take') take(m.id);
   });
+
+  /*
+    Hands the changes over and starts a new log, in one go: with two calls,
+    what is typed between them would be in neither log.
+  */
+  /** @param {number} id */
+  function take(id) {
+    try {
+      var log = odr.editing.getOperations();
+      odr.editing.committed();
+      post({ type: 'taken', id: id, value: log });
+    } catch (error) {
+      post({ type: 'answer', id: id, error: String(error) });
+    }
+  }
 
   // A press in the document closes what the window has open over it, such as the palette.
   document.addEventListener('pointerdown', function () { post({ type: 'press' }); }, true);
