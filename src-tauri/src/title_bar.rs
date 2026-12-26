@@ -2,10 +2,9 @@
 //! system draws its buttons over it. On Windows and Linux the page has buttons
 //! of its own, and the menu bar opens from one of them.
 
-use tauri::menu::ContextMenu;
 #[cfg(not(target_os = "macos"))]
-use tauri::Manager;
-use tauri::{AppHandle, LogicalPosition, WebviewWindow};
+use tauri::{menu::ContextMenu, LogicalPosition, Manager};
+use tauri::{AppHandle, WebviewWindow};
 
 /// What the page and a double click ask of the system, once at the start.
 pub struct TitleBar {
@@ -71,14 +70,11 @@ impl TitleBar {
     }
 }
 
-/// Takes the menu bar out of the window. The menu opens from a button, and the
-/// shortcuts of its items are caught here: GTK has none for a menu bar that
-/// does not show, and on Windows the web view keeps the keys to itself.
+/// Catches the shortcuts of the menu, which a window without a menu bar does
+/// not have. On Windows the web view would keep the keys to itself anyway.
 pub fn attach(window: &WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
-        // GTK shows a hidden menu bar again together with its window.
-        let _ = window.remove_menu();
         use gtk::gdk::ModifierType;
         use gtk::glib::Propagation;
         use gtk::prelude::WidgetExt;
@@ -109,7 +105,6 @@ pub fn attach(window: &WebviewWindow) {
     }
     #[cfg(windows)]
     {
-        let _ = window.hide_menu();
         let own = window.clone();
         let _ = window.with_webview(move |view| keys::listen(own, &view.controller()));
     }
@@ -209,9 +204,15 @@ pub fn title_action(window: WebviewWindow, action: String) -> Result<(), String>
 /// Opens the menu bar as a menu, at a place in the window.
 #[tauri::command]
 pub fn show_menu(app: AppHandle, window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
-    let menu = app.menu().ok_or("no menu")?;
-    menu.popup_at(window.as_ref().window(), LogicalPosition::new(x, y))
-        .map_err(|e| e.to_string())
+    #[cfg(not(target_os = "macos"))]
+    return crate::menu::bar(&app)
+        .popup_at(window.as_ref().window(), LogicalPosition::new(x, y))
+        .map_err(|e| e.to_string());
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (app, window, x, y);
+        Ok(())
+    }
 }
 
 /// Where the maximize button is, in logical pixels, or nowhere. Windows shows

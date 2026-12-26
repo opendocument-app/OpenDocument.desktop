@@ -19,6 +19,15 @@ struct Checks {
     darken: CheckMenuItem<Wry>,
 }
 
+/// The menu bar. Only the print windows have it above their page.
+#[cfg(not(target_os = "macos"))]
+struct Bar(Menu<Wry>);
+
+#[cfg(not(target_os = "macos"))]
+pub fn bar(app: &AppHandle) -> Menu<Wry> {
+    app.state::<Bar>().0.clone()
+}
+
 /// The id and the shortcut of every item that has one.
 #[cfg(not(target_os = "macos"))]
 struct Shortcuts(Vec<(String, String)>);
@@ -174,7 +183,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
 
     menu.append_items(&[&file, &edit, &view, &window, &help])?;
+    #[cfg(target_os = "macos")]
     app.set_menu(menu)?;
+    #[cfg(not(target_os = "macos"))]
+    app.manage(Bar(menu));
     app.manage(Checks { darken });
     #[cfg(not(target_os = "macos"))]
     app.manage(Shortcuts(shortcuts.into_inner()));
