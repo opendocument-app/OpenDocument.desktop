@@ -120,8 +120,9 @@ fn take_launch(window: WebviewWindow, state: tauri::State<'_, State>) -> Vec<Str
 }
 
 /// Opens one new window for each path, or one empty window for no path. `at`
-/// is where on the screen, in logical pixels.
-#[tauri::command]
+/// is where on the screen, in logical pixels. Async, because Windows cannot make
+/// a window while the main thread waits for the command.
+#[tauri::command(async)]
 fn open_window(
     app: AppHandle,
     window: WebviewWindow,
@@ -208,8 +209,9 @@ fn new_document_window(
     builder.build().map_err(|e| e.to_string())
 }
 
-/// Opens a print window for the markup. That window prints itself.
-#[tauri::command]
+/// Opens a print window for the markup. That window prints itself. Async, as
+/// `open_window`.
+#[tauri::command(async)]
 fn start_print(
     app: AppHandle,
     window: WebviewWindow,
