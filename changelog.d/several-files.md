@@ -1,0 +1,4 @@
+- Several files open in one window, as tabs or side by side. Drag a tab out to give it its own window
+- "Open a file…" also works before the first document is open
+- With several windows, a menu command goes only to the one in front
+- Closing a document with unsaved changes offers Save

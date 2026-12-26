@@ -55,12 +55,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &separator()?,
             &item("print", "Print…", Some("CmdOrCtrl+P"))?,
             &separator()?,
-            &item(
-                "close-document",
-                "Close Document",
-                Some("CmdOrCtrl+Shift+W"),
-            )?,
-            &PredefinedMenuItem::close_window(app, None)?,
+            &item("close-document", "Close", Some("CmdOrCtrl+W"))?,
+            &item("close-window", "Close Window", Some("CmdOrCtrl+Shift+W"))?,
         ],
     )?;
 
@@ -111,6 +107,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, None)?,
+            &separator()?,
+            // Ctrl+Tab does this too. The page takes that key itself.
+            &item("next-tab", "Next Document", None)?,
+            &item("previous-tab", "Previous Document", None)?,
+            &item("move-tab", "Move to New Window", None)?,
         ],
     )?;
 
@@ -180,15 +181,20 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 let target = app
                     .webview_windows()
                     .into_values()
-                    .filter(|w| !w.label().starts_with(crate::PRINT_PREFIX))
                     .find(|w| w.is_focused().unwrap_or(false));
                 match target {
+                    // A print window takes no command but to close.
+                    Some(w) if w.label().starts_with(crate::PRINT_PREFIX) => {
+                        if id.starts_with("close-") {
+                            let _ = w.close();
+                        }
+                    }
                     Some(w) => {
                         let _ = app.emit_to(w.label(), "menu", id);
                     }
                     // Only New Window and Open make sense with no window.
                     None if id == "new-window" || id == "open" => {
-                        let _ = crate::new_document_window(app, Vec::new());
+                        let _ = crate::new_document_window(app, Vec::new(), None);
                     }
                     None => {}
                 }

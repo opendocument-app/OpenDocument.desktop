@@ -16,7 +16,8 @@ Unsupported formats and rendering bugs belong there, not here.
 ```
 src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
-src/viewer/viewer.ts       one window: open, render, tabs, search, zoom, edit, save, print
+src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
+src/viewer/viewer.ts       one document: open, render, sheets, search, zoom, edit, save, print
 src/viewer/overview.ts     the pages, slides or sheets beside the document
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
@@ -29,14 +30,21 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 - **The engine is behind `Backend`.** The viewer calls nothing else of the
   core. A native backend, for example the core's HTTP server as a sidecar, can
   replace the WebAssembly one without a change to the viewer.
-- **The viewer comes from the website.** `viewer.ts` and `frame-bridge.js` are
-  ports of `src/scripts/` in OpenDocument.web. A fix in one is usually a fix in
+- **The viewer comes from the website.** `viewer.ts`, `shell.ts` and
+  `frame-bridge.js` are ports of `src/scripts/` in OpenDocument.web. A fix in one is usually a fix in
   the other. The rendered document runs in a `sandbox="allow-scripts"` frame
   with an opaque origin, so it cannot reach Tauri.
-- **One document per window.** A file that arrives while a window holds a
-  document opens a new window. On macOS the system sends files with
-  `RunEvent::Opened`, on Windows and Linux a second launch hands its arguments
-  to the first through the single-instance plugin.
+- **One viewer per document, several in a window.** Each has a pane of the grid
+  with its own bar, frame and state, and the start screen is a pane too. A pane
+  never moves in the page, because a frame that moves loads again. The documents
+  of a window share the engine; each has its own one for checkpoints.
+- **A file joins the front window as a tab.** A file that is open somewhere
+  shows there, and loads again if it changed on the disk. With unsaved changes
+  it stays, and a save asks for another place. A tab that is dragged out goes to
+  a new window as its file, or as a checkpoint where it has unsaved changes. On
+  macOS the system sends files with `RunEvent::Opened`, on Windows and Linux a
+  second launch hands its arguments to the first through the single-instance
+  plugin.
 - **A save writes a temporary file beside the target and renames it over the
   target**, so a failed save never leaves half a document.
 - **A checkpoint never touches the user's file.** Unsaved changes go into a
