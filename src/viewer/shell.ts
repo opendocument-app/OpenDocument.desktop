@@ -42,7 +42,6 @@ export interface PaneEvents {
   onDocument(doc: { name: string; path: string | null }): void;
   onDirty(dirty: boolean): void;
   onTouch(): void;
-  onClose(): void;
   /** It asks what to do with its changes, so it has to be seen. */
   onAsk(): void;
   /** The document is on the screen, or went from it. */
@@ -117,7 +116,9 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   count.setAttribute('aria-haspopup', 'dialog');
   const splitBtn = iconButton('split', 'Side by side', ROUND);
   const addBtn = iconButton('plus', 'Open another file', ROUND);
-  bar.append(tabs, count, splitBtn, addBtn);
+  // Room to drag the window by, however many tabs there are.
+  const grab = element('span', 'w-8 shrink-0 self-stretch');
+  bar.append(tabs, grab, count, splitBtn, addBtn);
 
   const list = element(
     'div',
@@ -215,7 +216,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   function paintTabs() {
     const many = docs.length > (active ? 1 : 0);
     const wide = WIDE.matches;
-    tabs.hidden = !(wide && many);
+    tabs.hidden = grab.hidden = !(wide && many);
     splitBtn.hidden = !(wide && active && docs.length > 1);
     splitBtn.setAttribute('aria-pressed', String(two()));
     // A narrow bar has room for one of the two, and the list opens files too.
@@ -515,7 +516,6 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
         paintTitle();
       },
       onTouch: () => touched(doc),
-      onClose: () => void close(doc),
       onAsk: () => {
         if (doc !== active) show(doc);
       },

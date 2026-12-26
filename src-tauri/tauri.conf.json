@@ -13,11 +13,15 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "OpenDocument Reader",
         "width": 1100,
         "height": 800,
         "minWidth": 480,
-        "minHeight": 360
+        "minHeight": 360,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 24 }
       }
     ],
     "security": {

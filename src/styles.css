@@ -165,3 +165,113 @@ body {
 #app[data-split] [data-active] > [data-pane-main] {
   border-top-color: var(--md-primary);
 }
+
+/* The bar as the title bar of the window: room for the buttons at its ends. */
+#app[data-system] [data-pane-head] > :first-child {
+  min-height: 45px;
+  padding-left: calc(var(--title-left, 0px) + 0.75rem);
+  padding-right: calc(var(--title-right, 0px) + 0.75rem);
+}
+#app[data-system='macos']:not([data-full]) {
+  --title-left: 74px;
+}
+/* The room goes to the name and the tabs. */
+#app[data-system] [data-viewer-home]:has(~ [data-viewer-open]:not([hidden])) {
+  display: none;
+}
+#app[data-system] [data-viewer-filename] {
+  min-width: 2.5rem;
+}
+@media (max-width: 719px) {
+  #app[data-system] [data-viewer-open] {
+    gap: 0.375rem;
+  }
+  #app[data-system='windows'] [data-pane-head] > :first-child {
+    padding-right: calc(var(--title-right) + 0.25rem);
+  }
+  #app[data-system] [data-viewer-zoom]:has(~ [data-viewer-history]:not([hidden])) {
+    display: none;
+  }
+  /* In the menu, with their shortcuts. */
+  #app[data-system] :is([data-viewer-zoom-in], [data-viewer-zoom-out], [data-viewer-print]) {
+    display: none;
+  }
+}
+#app[data-idle] [data-pane-head] > :first-child > *,
+#app[data-idle] [data-title-buttons] > * {
+  opacity: 0.55;
+}
+
+[data-title-buttons] {
+  position: fixed;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  height: 44px;
+  align-items: center;
+}
+[data-title-buttons='left'] {
+  left: 0;
+}
+[data-title-buttons='right'] {
+  right: 0;
+}
+[data-title-buttons] > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-title-menu] {
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: 0.75rem;
+  border-radius: 9999px;
+}
+[data-title-menu]:hover {
+  background: var(--md-surface);
+}
+[data-system='windows'] [data-title-button] {
+  width: 46px;
+  height: 100%;
+  border-radius: 0;
+}
+@media (max-width: 719px) {
+  [data-system='windows'] [data-title-button] {
+    width: 38px;
+  }
+}
+[data-system='windows'] [data-title-button]:is(:hover, [data-look='hover']) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+[data-system='windows'] [data-title-button]:is(:active, [data-look='press']) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+[data-system='windows'] [data-title-button='close']:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+/* Linux draws no frame around a window without a title bar. */
+#app[data-system='linux'] {
+  border: 1px solid var(--md-outline-variant);
+}
+[data-system='linux'] [data-title-buttons]:not(:empty) {
+  gap: 0.5rem;
+}
+[data-system='linux'] [data-title-buttons='right']:not(:empty) {
+  padding-right: 0.75rem;
+}
+[data-system='linux'] [data-title-buttons='left'] {
+  padding-left: 0.75rem;
+}
+[data-system='linux'] [data-title-menu] {
+  margin-left: 0;
+}
+[data-system='linux'] [data-title-button] {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+[data-system='linux'] [data-title-button]:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
