@@ -24,6 +24,8 @@ export async function writeFile(path: string, bytes: Uint8Array): Promise<void> 
 export interface Checkpoint {
   id: string;
   name: string;
+  /** The mime type of the document. Older ones do not say it. */
+  kind?: string;
   /** Where the original is; null for a document that has no file. */
   path: string | null;
   /** The original as it was opened. */
