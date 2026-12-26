@@ -122,6 +122,10 @@ export function startTitleBar(app: HTMLElement) {
     maximize.title = maximize.ariaLabel = on ? 'Restore' : 'Maximize';
   }
   window.addEventListener('resize', () => void paint());
+  // The styles can come after this script, and give the buttons their size.
+  const sized = new ResizeObserver(() => void paint());
+  sized.observe(left);
+  sized.observe(right);
   document.addEventListener('fullscreenchange', () => void paint());
   void platform.onMaximizeLook((look) => maximize?.setAttribute('data-look', look));
   void paint();
