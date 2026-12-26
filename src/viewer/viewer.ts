@@ -289,7 +289,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const filename = find('filename');
   const kindDot = find('kind');
   const upBtn = find<HTMLButtonElement>('up');
-  const resetBtn = find<HTMLButtonElement>('reset');
   const zoomBar = find('zoom');
   const zoomOutBtn = find<HTMLButtonElement>('zoom-out');
   const zoomInBtn = find<HTMLButtonElement>('zoom-in');
@@ -2572,7 +2571,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (e.key === 'Escape') cancelPassword();
   });
 
-  resetBtn.addEventListener('click', () => pane?.onClose());
   upBtn.addEventListener('click', () => void openParent());
 
   /* A file is dragged over the window. */

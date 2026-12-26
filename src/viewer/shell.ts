@@ -42,7 +42,6 @@ export interface PaneEvents {
   onDocument(doc: { name: string; path: string | null }): void;
   onDirty(dirty: boolean): void;
   onTouch(): void;
-  onClose(): void;
   /** It asks what to do with its changes, so it has to be seen. */
   onAsk(): void;
   /** The document is on the screen, or went from it. */
@@ -517,7 +516,6 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
         paintTitle();
       },
       onTouch: () => touched(doc),
-      onClose: () => void close(doc),
       onAsk: () => {
         if (doc !== active) show(doc);
       },
