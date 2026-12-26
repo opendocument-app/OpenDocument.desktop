@@ -20,6 +20,66 @@ export async function writeFile(path: string, bytes: Uint8Array): Promise<void> 
   await invoke('write_file', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
 }
 
+/** A document with changes nobody saved, in the data directory of the app. */
+export interface Checkpoint {
+  id: string;
+  name: string;
+  /** The mime type of the document. Older ones do not say it. */
+  kind?: string;
+  /** Where the original is; null for a document that has no file. */
+  path: string | null;
+  /** The original as it was opened. */
+  origin: Origin | null;
+  position: unknown;
+  time: number;
+}
+
+export interface Origin {
+  size: number;
+  modified: number;
+}
+
+export function fileOrigin(path: string) {
+  return invoke<Origin | null>('file_origin', { path });
+}
+
+/** Stores one. The one before stays until this one is complete. */
+export async function keepCheckpoint(about: Checkpoint, bytes: Uint8Array): Promise<void> {
+  await invoke('keep_checkpoint', bytes, { headers: { 'x-about': encodeURIComponent(JSON.stringify(about)) } });
+}
+
+/** Keeps the raw changes beside the last checkpoint that could be made. */
+export function keepLog(id: string, log: string) {
+  return invoke<void>('keep_log', { id, log });
+}
+
+/** The checkpoints that no window has open, the newest first. */
+export async function checkpoints(): Promise<Checkpoint[]> {
+  return (await invoke<Checkpoint[]>('list_checkpoints')).sort((a, b) => b.time - a.time);
+}
+
+export async function checkpointBytes(id: string): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>('read_checkpoint', { id }));
+}
+
+export function dropCheckpoint(id: string) {
+  return invoke<void>('drop_checkpoint', { id });
+}
+
+/** Deletes one that no window has open. */
+export function discardCheckpoint(id: string) {
+  return invoke<void>('discard_checkpoint', { id });
+}
+
+/** False where another document has it open. */
+export function holdCheckpoint(id: string) {
+  return invoke<boolean>('hold_checkpoint', { id });
+}
+
+export function freeCheckpoint(id: string) {
+  return invoke<void>('free_checkpoint', { id });
+}
+
 export function baseName(path: string) {
   return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) || path;
 }
@@ -69,6 +129,13 @@ export function setTitle(title: string) {
 export function onCloseRequested(allow: () => Promise<boolean>) {
   return getCurrentWindow().onCloseRequested(async (event) => {
     if (!(await allow())) event.preventDefault();
+  });
+}
+
+/** The window goes to the background. */
+export function onLeave(handler: () => void) {
+  return getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+    if (!focused) handler();
   });
 }
 
