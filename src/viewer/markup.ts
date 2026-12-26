@@ -19,7 +19,7 @@ import { icon, logo, type IconName } from './icons';
 
 const chevron =
   'relative -ml-0.5 flex h-7 w-4 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface';
-const divider = 'mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
+const divider = 'mx-0.5 sm:mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
 /* The corner mark of a group button. */
 const corner =
   'absolute bottom-1 right-1 h-1.5 w-1.5 bg-current opacity-60 [clip-path:polygon(100%_0,100%_100%,0_100%)]';
@@ -423,7 +423,7 @@ function bar() {
       ${icon('tableDelete', 'h-4 w-4')}
     </button>
   </div>
-  <button data-viewer-group="slide" hidden type="button" title="Slides" aria-label="Slides" class="${tool} relative">
+  <button data-viewer-group="slide" hidden type="button" title="Slide options" aria-label="Slide options" class="${tool} relative">
     ${icon('slide', 'h-4 w-4')}
     <span aria-hidden="true" class="${corner}"></span>
   </button>
@@ -579,7 +579,7 @@ function bar() {
     </span>
   </div>
   <div data-viewer-overview-strip data-viewer-in="quick" hidden class="flex shrink-0 items-center gap-0.5">
-    <span data-viewer-overview-line class="${divider}"></span>
+    <span data-viewer-overview-line class="${divider} max-sm:hidden"></span>
     <button data-viewer-overview-open type="button" aria-expanded="false" class="${tool} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary">
       ${icon('pages', 'h-4 w-4')}
     </button>
@@ -777,11 +777,11 @@ function overview() {
   <aside
     data-viewer-overview
     hidden
-    class="fixed inset-0 z-40 flex select-none flex-col bg-surface-container text-on-surface sm:static sm:z-auto sm:w-52 sm:shrink-0 sm:border-r sm:border-outline-variant"
+    class="fixed inset-0 z-40 flex select-none flex-col bg-surface-container text-on-surface in-data-beside:static in-data-beside:z-auto in-data-beside:w-52 in-data-beside:shrink-0 in-data-beside:border-r in-data-beside:border-outline-variant"
   >
-    <div class="flex shrink-0 items-center gap-2 px-4 py-2.5 sm:px-3 sm:py-2">
+    <div class="flex shrink-0 items-center gap-2 px-4 py-2.5 in-data-beside:px-3 in-data-beside:py-2">
       <h2 data-viewer-overview-title class="min-w-0 flex-1 truncate text-sm font-medium"></h2>
-      <span data-viewer-overview-history hidden class="flex items-center gap-1 sm:hidden">
+      <span data-viewer-overview-history hidden class="flex items-center gap-1 in-data-beside:hidden">
         <button data-viewer-undo type="button" disabled title="Undo" aria-label="Undo" class="${round}">
           ${icon('undo', 'h-4 w-4')}
         </button>
@@ -795,7 +795,7 @@ function overview() {
     </div>
     <ol
       data-viewer-overview-list
-      class="relative grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 overflow-y-auto px-3 pb-4 sm:grid-cols-1 sm:px-2"
+      class="relative grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 overflow-y-auto px-3 pb-4 in-data-beside:grid-cols-1 in-data-beside:px-2"
     >
     </ol>
   </aside>`;

@@ -368,7 +368,9 @@ pub fn run() {
             checkpoints::list_checkpoints,
             checkpoints::read_checkpoint,
             checkpoints::drop_checkpoint,
+            checkpoints::discard_checkpoint,
             checkpoints::hold_checkpoint,
+            checkpoints::free_checkpoint,
             checkpoints::file_origin,
         ])
         .build(tauri::generate_context!())

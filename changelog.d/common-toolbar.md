@@ -2,3 +2,4 @@
 - Draw and erase in text documents, presentations and spreadsheets, and erase in PDFs
 - Add, move and delete the sheets of a workbook at its tabs
 - Indent any paragraph, not only a list
+- What you type while a file is being saved is no longer lost
