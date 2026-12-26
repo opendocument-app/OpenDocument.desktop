@@ -42,10 +42,11 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   of a window share the engine; each has its own one for checkpoints.
 - **A file joins the front window as a tab.** A file that is open somewhere
   shows there, and loads again if it changed on the disk. With unsaved changes
-  it stays, and a save asks for another place. A tab that is dragged out goes to a new window as its file, or as
-  a checkpoint where it has unsaved changes. On macOS the system sends files with
-  `RunEvent::Opened`, on Windows and Linux a second launch hands its arguments
-  to the first through the single-instance plugin.
+  it stays, and a save asks for another place. A tab that is dragged out goes to
+  a new window as its file, or as a checkpoint where it has unsaved changes. On
+  macOS the system sends files with `RunEvent::Opened`, on Windows and Linux a
+  second launch hands its arguments to the first through the single-instance
+  plugin.
 - **The bar of the page is the title bar of a document window.** Its empty room
   drags the window, so a new control in it is a `button`, and some room stays
   free at 480 px. On macOS the system's buttons lie over it. On Windows and Linux

@@ -132,7 +132,8 @@ mod keys {
         COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_SHIFT,
+        GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_RMENU,
+        VK_SHIFT,
     };
 
     pub fn listen(window: WebviewWindow, controller: &ICoreWebView2Controller) {
@@ -157,7 +158,9 @@ mod keys {
             };
             let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
             let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
-            if down && super::take_key(&window, key, ctrl, shift, alt) {
+            // AltGr counts as Ctrl and Alt, but it types.
+            let types = held(VK_RMENU);
+            if down && !types && super::take_key(&window, key, ctrl, shift, alt) {
                 unsafe { args.SetHandled(true)? };
             }
             Ok(())
