@@ -19,6 +19,7 @@ import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import * as platform from '../platform';
 import bridgeSource from './frame-bridge.js?raw';
 import { recentItem, toneOf, windowMarkup } from './markup';
+import { applyLog, type SheetOp } from './apply-log';
 
 /*
   The most cells that one sheet writes. The markup of a sheet goes into
@@ -127,10 +128,6 @@ const REFUSALS: Record<string, string> = {
   sheetCut: 'That part of the sheet is past what the app shows, so it cannot be edited here.',
   lastPage: 'A presentation keeps at least one slide.',
 };
-
-/* The operations that the engine cannot take back. A log that is refused after
-   one of them would leave the document half changed. */
-const LASTING_OPS = ['deleteRows', 'deleteColumns', 'setListStart'];
 
 /* What can go in at the caret, and the call of `odr.editing` that puts it
    there. A text takes all three, a slide only the picture. */
@@ -1235,8 +1232,6 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     }
   }
 
-  type SheetOp = { op: string; sheet?: number };
-
   /*
     Whether a save changed cells the page does not show anew: ones it could not
     compute, and ones on another sheet than the edit. The page computes only
@@ -1247,39 +1242,6 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     const sheets = new Set<number>();
     for (const { sheet } of [...ops, ...recalc.changed]) if (sheet !== undefined) sheets.add(sheet);
     return wentStale || sheets.size > 1 || ops.some((o) => o.op.endsWith('Sheet'));
-  }
-
-  /*
-    Puts the operations of `log` into `doc`, and gives those that it took. The
-    engine takes a log whole or not at all, so after a refusal they go in one by
-    one. A refused operation that only sets a property or a cell is left out
-    alone. After any other, the rest could land in the wrong place, so it is
-    left out too.
-  */
-  async function applyLog(doc: OpenDocument, log: string): Promise<SheetOp[]> {
-    const ops: SheetOp[] = JSON.parse(log).ops;
-    if (!ops.some((o) => LASTING_OPS.includes(o.op))) {
-      try {
-        await doc.edit(log);
-        return ops;
-      } catch (e: any) {
-        // An engine that crashed, or the one operation of a plain text.
-        if (e?.name === 'RuntimeError' || ops.some((o) => o.op === 'setContent')) throw e;
-        console.warn(e);
-      }
-    }
-    const kept: SheetOp[] = [];
-    for (const op of ops) {
-      try {
-        await doc.edit(JSON.stringify({ version: 3, ops: [op] }));
-        kept.push(op);
-      } catch (e: any) {
-        if (e?.name === 'RuntimeError') throw e;
-        console.warn(e);
-        if (!op.op.startsWith('set') || op.op === 'setText') break;
-      }
-    }
-    return kept;
   }
 
   /*
