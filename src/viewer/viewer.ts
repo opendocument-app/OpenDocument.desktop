@@ -1344,7 +1344,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         // The file is written: a render that fails leaves the old page.
         if (behind) await renderAgain().catch((e) => console.warn(e));
         showUncomputed(recalc);
-        showDropped();
+        // else the new page says it, once it is ready
+        if (behind) showDropped();
       }
     } catch (e: any) {
       if (currentDoc !== doc) return;
@@ -1600,6 +1601,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     zoomBar.hidden = false;
     paintChrome();
     if (editOnReady && canEdit) setMode(true);
+    // after the mode, which takes the last message away
+    showDropped();
     editOnReady = false;
     if (positionOnReady) call('setPosition', positionOnReady);
     positionOnReady = null;
@@ -2079,7 +2082,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
       if (dropped) {
         await renderAgain().catch((e) => console.warn(e));
-        showDropped();
+        // else the new page says it, once it is ready
+        if (behind) showDropped();
       }
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
