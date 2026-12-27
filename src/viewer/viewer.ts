@@ -19,6 +19,7 @@ import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import * as platform from '../platform';
 import bridgeSource from './frame-bridge.js?raw';
 import { recentItem, toneOf, windowMarkup } from './markup';
+import { applyLog, type SheetOp } from './apply-log';
 
 /*
   The most cells that one sheet writes. The markup of a sheet goes into
@@ -664,6 +665,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let wentStale = false;
   /** The engine computed cells that the page still shows with their old value. */
   let behind = false;
+  /** The engine refused edits of the page, and the user has not read so yet. */
+  let dropped = false;
+  function showDropped() {
+    if (dropped) showAlert('Some of your changes could not be saved and were taken back.');
+    dropped = false;
+  }
   function showStale(count: number) {
     if (count) wentStale = true;
     if (!count) {
@@ -1225,8 +1232,6 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     }
   }
 
-  type SheetOp = { op: string; sheet?: number };
-
   /*
     Whether a save changed cells the page does not show anew: ones it could not
     compute, and ones on another sheet than the edit. The page computes only
@@ -1262,8 +1267,13 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     const logs = taken;
     while (logs.length) {
       appliedUnsaved = true;
-      await doc.edit(logs[0]);
-      ops.push(...JSON.parse(logs.shift()!).ops);
+      const kept = await applyLog(doc, logs[0]);
+      ops.push(...kept);
+      if (kept.length < JSON.parse(logs.shift()!).ops.length) {
+        // What came after was made on a page that has the refused edits.
+        logs.length = 0;
+        if (currentDoc === doc) dropped = behind = true;
+      }
     }
     return ops;
   }
@@ -1334,6 +1344,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         // The file is written: a render that fails leaves the old page.
         if (behind) await renderAgain().catch((e) => console.warn(e));
         showUncomputed(recalc);
+        // else the new page says it, once it is ready
+        if (behind) showDropped();
       }
     } catch (e: any) {
       if (currentDoc !== doc) return;
@@ -1366,7 +1378,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     editDirty = false;
     appliedUnsaved = false;
     taken = [];
-    wentStale = behind = false;
+    wentStale = behind = dropped = false;
     canUndo = false;
     canRedo = false;
     marksDirty = false;
@@ -1589,6 +1601,8 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     zoomBar.hidden = false;
     paintChrome();
     if (editOnReady && canEdit) setMode(true);
+    // after the mode, which takes the last message away
+    showDropped();
     editOnReady = false;
     if (positionOnReady) call('setPosition', positionOnReady);
     positionOnReady = null;
@@ -2066,6 +2080,11 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     let printDoc: OpenDocument | null = null;
     try {
       const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
+      if (dropped) {
+        await renderAgain().catch((e) => console.warn(e));
+        // else the new page says it, once it is ready
+        if (behind) showDropped();
+      }
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
         lazyLayout: false,
@@ -2221,12 +2240,32 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     format({ listStart: on ? null : 1 });
   });
 
+  /* Runs `insert` if the text has a caret to put something at. If not, the pen
+     goes down, as it takes the caret away, and a message asks for one. A slide
+     takes a picture without a caret. */
+  async function atTheCaret(insert: () => void) {
+    if (!gestures.includes('insertSlide') && !(await question({ odrViewer: true, type: 'hasCaret' }))) {
+      if (drawing) await arm(null);
+      showAlert('Put the cursor in the text first.', 'warn');
+      return;
+    }
+    insert();
+  }
+
   for (const b of insertBtns) {
     b.addEventListener('click', () => {
       const what = b.dataset.viewerInsert;
-      if (what === 'picture') imageInput.click();
-      else if (what === 'comment') showComment(commentForm.hidden === true);
-      else call('editing.insertTable', { rows: 3, columns: 3 });
+      if (what === 'comment' && !commentForm.hidden) {
+        showComment(false);
+        return;
+      }
+      inTurn(() =>
+        atTheCaret(() => {
+          if (what === 'picture') imageInput.click();
+          else if (what === 'comment') showComment(true);
+          else call('editing.insertTable', { rows: 3, columns: 3 });
+        }),
+      );
     });
   }
   imageInput.addEventListener('change', () => {
