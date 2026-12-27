@@ -1,0 +1,5 @@
+- The edit tools are the same as in the apps: undo and redo at the end of the row, Save and Done as words, and the table tools when the caret is in a table
+- Draw and erase in text documents, presentations and spreadsheets, and erase in PDFs
+- Add, move and delete the sheets of a workbook at its tabs
+- Indent any paragraph, not only a list
+- What you type while a file is being saved is no longer lost
