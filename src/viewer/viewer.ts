@@ -128,6 +128,10 @@ const REFUSALS: Record<string, string> = {
   lastPage: 'A presentation keeps at least one slide.',
 };
 
+/* The operations that the engine cannot take back. A log that is refused after
+   one of them would leave the document half changed. */
+const LASTING_OPS = ['deleteRows', 'deleteColumns', 'setListStart'];
+
 /* What can go in at the caret, and the call of `odr.editing` that puts it
    there. A text takes all three, a slide only the picture. */
 const INSERTS: Record<string, string> = {
@@ -664,6 +668,12 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   let wentStale = false;
   /** The engine computed cells that the page still shows with their old value. */
   let behind = false;
+  /** The engine refused edits of the page, and the user has not read so yet. */
+  let dropped = false;
+  function showDropped() {
+    if (dropped) showAlert('Some of your changes could not be saved and were taken back.');
+    dropped = false;
+  }
   function showStale(count: number) {
     if (count) wentStale = true;
     if (!count) {
@@ -1240,6 +1250,39 @@ export function mountViewer({ root, backend }: ViewerOptions) {
   }
 
   /*
+    Puts the operations of `log` into `doc`, and gives those that it took. The
+    engine takes a log whole or not at all, so after a refusal they go in one by
+    one. A refused operation that only sets a property or a cell is left out
+    alone. After any other, the rest could land in the wrong place, so it is
+    left out too.
+  */
+  async function applyLog(doc: OpenDocument, log: string): Promise<SheetOp[]> {
+    const ops: SheetOp[] = JSON.parse(log).ops;
+    if (!ops.some((o) => LASTING_OPS.includes(o.op))) {
+      try {
+        await doc.edit(log);
+        return ops;
+      } catch (e: any) {
+        // An engine that crashed, or the one operation of a plain text.
+        if (e?.name === 'RuntimeError' || ops.some((o) => o.op === 'setContent')) throw e;
+        console.warn(e);
+      }
+    }
+    const kept: SheetOp[] = [];
+    for (const op of ops) {
+      try {
+        await doc.edit(JSON.stringify({ version: 3, ops: [op] }));
+        kept.push(op);
+      } catch (e: any) {
+        if (e?.name === 'RuntimeError') throw e;
+        console.warn(e);
+        if (!op.op.startsWith('set') || op.op === 'setText') break;
+      }
+    }
+    return kept;
+  }
+
+  /*
     Puts the edits of the page into the engine, and gives what they were. After
     this, the page and the engine agree, so the log of the page starts again.
     The file on disk does not have the edits yet.
@@ -1262,8 +1305,13 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     const logs = taken;
     while (logs.length) {
       appliedUnsaved = true;
-      await doc.edit(logs[0]);
-      ops.push(...JSON.parse(logs.shift()!).ops);
+      const kept = await applyLog(doc, logs[0]);
+      ops.push(...kept);
+      if (kept.length < JSON.parse(logs.shift()!).ops.length) {
+        // What came after was made on a page that has the refused edits.
+        logs.length = 0;
+        if (currentDoc === doc) dropped = behind = true;
+      }
     }
     return ops;
   }
@@ -1334,6 +1382,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         // The file is written: a render that fails leaves the old page.
         if (behind) await renderAgain().catch((e) => console.warn(e));
         showUncomputed(recalc);
+        showDropped();
       }
     } catch (e: any) {
       if (currentDoc !== doc) return;
@@ -1366,7 +1415,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     editDirty = false;
     appliedUnsaved = false;
     taken = [];
-    wentStale = behind = false;
+    wentStale = behind = dropped = false;
     canUndo = false;
     canRedo = false;
     marksDirty = false;
@@ -2066,6 +2115,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     let printDoc: OpenDocument | null = null;
     try {
       const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
+      if (dropped) {
+        await renderAgain().catch((e) => console.warn(e));
+        showDropped();
+      }
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
         lazyLayout: false,
@@ -2221,12 +2274,32 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     format({ listStart: on ? null : 1 });
   });
 
+  /* Runs `insert` if the text has a caret to put something at. If not, the pen
+     goes down, as it takes the caret away, and a message asks for one. A slide
+     takes a picture without a caret. */
+  async function atTheCaret(insert: () => void) {
+    if (!gestures.includes('insertSlide') && !(await question({ odrViewer: true, type: 'hasCaret' }))) {
+      if (drawing) await arm(null);
+      showAlert('Put the cursor in the text first.', 'warn');
+      return;
+    }
+    insert();
+  }
+
   for (const b of insertBtns) {
     b.addEventListener('click', () => {
       const what = b.dataset.viewerInsert;
-      if (what === 'picture') imageInput.click();
-      else if (what === 'comment') showComment(commentForm.hidden === true);
-      else call('editing.insertTable', { rows: 3, columns: 3 });
+      if (what === 'comment' && !commentForm.hidden) {
+        showComment(false);
+        return;
+      }
+      inTurn(() =>
+        atTheCaret(() => {
+          if (what === 'picture') imageInput.click();
+          else if (what === 'comment') showComment(true);
+          else call('editing.insertTable', { rows: 3, columns: 3 });
+        }),
+      );
     });
   }
   imageInput.addEventListener('change', () => {
