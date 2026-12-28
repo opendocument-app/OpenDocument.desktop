@@ -1,1 +1,0 @@
-- A click on Text color shows the colors to pick from.

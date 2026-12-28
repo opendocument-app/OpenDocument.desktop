@@ -1,2 +1,0 @@
-- See all pages of a PDF, all slides or all sheets at a glance, and go to one with a click
-- Move, turn, add and delete pages and slides there, also by dragging
