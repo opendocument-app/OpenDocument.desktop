@@ -1,1 +1,0 @@
-- Unsaved changes are kept on this computer while you edit, so a crash no longer loses them
