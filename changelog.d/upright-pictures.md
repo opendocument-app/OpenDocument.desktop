@@ -1,0 +1,1 @@
+- A photo that the camera only marked as turned is upright in other office apps too
