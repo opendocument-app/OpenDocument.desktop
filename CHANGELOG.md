@@ -41,7 +41,8 @@ makes the change. Before a release, a pull request runs
 - Scanned PDFs open much faster, and more PDFs open, also damaged ones.
 - Old OpenOffice.org documents show all their content.
 - A screen reader reads a picture's description.
-- A photo from a phone is upright in other office apps too.
+- A photo from a phone is upright in other office apps too, and one over 10 MB is
+  made smaller instead of refused.
 - What you type while a file is being saved, or with an input method such as
   Chinese or Japanese, is no longer lost.
 - An edit that cannot be saved no longer keeps the other edits from being saved.
