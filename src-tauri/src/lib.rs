@@ -4,6 +4,7 @@
 //! writes the files, routes the files that the operating system opens to a
 //! window, and shows the print window.
 
+mod checkpoints;
 mod menu;
 
 use std::collections::{HashMap, HashSet};
@@ -324,6 +325,7 @@ pub fn run() {
             shared: Mutex::default(),
             next_window: AtomicU32::new(1),
         })
+        .manage(checkpoints::Checkpoints::default())
         .setup(|app| {
             let cwd = std::env::current_dir().unwrap_or_default();
             let args: Vec<String> = std::env::args().collect();
@@ -346,6 +348,9 @@ pub fn run() {
                 shared.ready.remove(window.label());
                 shared.pending.remove(window.label());
                 shared.print.remove(window.label());
+                window
+                    .state::<checkpoints::Checkpoints>()
+                    .window_gone(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -358,6 +363,15 @@ pub fn run() {
             set_menu_check,
             smoke_path,
             smoke_report,
+            checkpoints::keep_checkpoint,
+            checkpoints::keep_log,
+            checkpoints::list_checkpoints,
+            checkpoints::read_checkpoint,
+            checkpoints::drop_checkpoint,
+            checkpoints::discard_checkpoint,
+            checkpoints::hold_checkpoint,
+            checkpoints::free_checkpoint,
+            checkpoints::file_origin,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the application")

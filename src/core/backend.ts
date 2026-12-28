@@ -54,6 +54,8 @@ export interface Backend {
   /** Takes the bytes: the caller must not use them after the call. */
   open(bytes: Uint8Array, options: OpenOptions): Promise<OpenDocument>;
   create(fileType: number, config: HtmlConfig): Promise<OpenDocument>;
+  /** Drops the engine with its documents. The next `load` starts it again. */
+  stop(): void;
 }
 
 /** A document that the engine holds open. */

@@ -681,6 +681,11 @@ function panel() {
       </form>
 
       <div data-viewer-actions class="mt-10 flex flex-col gap-10">
+        <ul
+          data-viewer-kept
+          hidden
+          class="divide-y divide-outline-variant rounded-2xl border border-outline-variant bg-surface-container/50"
+        ></ul>
         <section aria-labelledby="home-new">
           <h2 id="home-new" class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
           <div class="grid max-w-2xl grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
