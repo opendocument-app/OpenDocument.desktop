@@ -324,13 +324,13 @@ function bar() {
       </button>
       <input data-viewer-color type="color" value="#191c1e" tabindex="-1" aria-hidden="true" class="sr-only" />
     </span>
-    <button data-viewer-in="quick" data-viewer-style="bold" type="button" title="Bold" aria-pressed="false" class="${tool}"
+    <button data-viewer-in="quick" data-viewer-style="bold" type="button" title="Bold" aria-label="Bold" aria-pressed="false" class="${tool}"
       ><span class="font-bold">B</span></button
     >
-    <button data-viewer-in="quick" data-viewer-style="italic" type="button" title="Italic" aria-pressed="false" class="${tool}"
+    <button data-viewer-in="quick" data-viewer-style="italic" type="button" title="Italic" aria-label="Italic" aria-pressed="false" class="${tool}"
       ><span class="italic">I</span></button
     >
-    <button data-viewer-in="quick" data-viewer-style="underline" data-viewer-key="underline" type="button" title="Underline" aria-pressed="false" class="${tool}"
+    <button data-viewer-in="quick" data-viewer-style="underline" data-viewer-key="underline" type="button" title="Underline" aria-label="Underline" aria-pressed="false" class="${tool}"
       ><span class="underline">U</span></button
     >
     <button data-viewer-group="text" hidden type="button" title="More text tools" aria-label="More text tools" class="${tool} relative">
@@ -338,7 +338,7 @@ function bar() {
       <span aria-hidden="true" class="${corner}"></span>
     </button>
     <span data-viewer-wide="text" class="${divider}"></span>
-    <button data-viewer-in="text" data-viewer-style="strikethrough" type="button" title="Strikethrough" aria-pressed="false" class="${tool}"
+    <button data-viewer-in="text" data-viewer-style="strikethrough" type="button" title="Strikethrough" aria-label="Strikethrough" aria-pressed="false" class="${tool}"
       ><span class="line-through">S</span></button
     >
     <button data-viewer-in="text" data-viewer-style="superscript" data-viewer-key="position" type="button" title="Superscript" aria-label="Superscript" aria-pressed="false" class="${tool}"
@@ -423,7 +423,7 @@ function bar() {
       ${icon('tableDelete', 'h-4 w-4')}
     </button>
   </div>
-  <button data-viewer-group="slide" hidden type="button" title="Slide options" aria-label="Slide options" class="${tool} relative">
+  <button data-viewer-group="slide" hidden type="button" title="Slides" aria-label="Slides" class="${tool} relative">
     ${icon('slide', 'h-4 w-4')}
     <span aria-hidden="true" class="${corner}"></span>
   </button>
