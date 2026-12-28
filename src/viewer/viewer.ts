@@ -687,6 +687,8 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
     warn: ['bg-amber-50', 'text-amber-800', 'dark:bg-amber-950/40', 'dark:text-amber-200'],
   };
   let alertTimer: number | undefined;
+  /** The alert is the one about changes that are not kept. */
+  let saysNotKept = false;
   type Action = [label: string, run: () => void];
   function actionButton([label, run]: Action) {
     const button = document.createElement('button');
@@ -699,6 +701,7 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
   /* An alert with a choice in it stays until the choice is made. */
   function showAlert(message: string | null, tone: keyof typeof ALERT_TONES = 'error', choices: Action[] = []) {
     window.clearTimeout(alertTimer);
+    saysNotKept = false;
     alertNote.textContent = message ?? '';
     if (choices.length) alertNote.append(' ', ...choices.map(actionButton));
     alertNote.hidden = !message;
@@ -713,6 +716,8 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
   let behind = false;
   /** The engine refused edits of the page, and the user has not read so yet. */
   let dropped = false;
+  /** Why the engine has only half of a log. No save can go on from there. */
+  let halfDone: Error | null = null;
   function showDropped() {
     if (dropped) showAlert('Some of your changes could not be saved and were taken back.');
     dropped = false;
@@ -1312,6 +1317,7 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
   async function applyPageEdits() {
     const ops: SheetOp[] = [];
     if (!currentDoc || canMark) return ops;
+    if (halfDone) throw halfDone;
     // A cell that is still open does not count as an edit, but it goes along.
     if (modeOn || editDirty) {
       const before = appliedUnsaved;
@@ -1322,13 +1328,21 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
         if (!taken.length) appliedUnsaved = before;
         throw e;
       }
+      // The page counts them no more, and the save can fail.
+      if (dirty()) keepSoon();
     }
     const doc = currentDoc;
     const logs = taken;
     const done = applied;
     while (logs.length) {
       appliedUnsaved = true;
-      const kept = await applyLog(doc, logs[0]);
+      let kept: SheetOp[];
+      try {
+        kept = await applyLog(doc, logs[0]);
+      } catch (e: any) {
+        if (currentDoc === doc && /could not be taken back/.test(e?.message)) halfDone = e;
+        throw e;
+      }
       // Whole: a replay drops the same edits again, and gives the same ids.
       done.push(logs[0]);
       ops.push(...kept);
@@ -1462,6 +1476,7 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
     async read() {
       const from = opened;
       const edits = canMark ? [] : await changes();
+      const done = applied.length;
       const marks: string | null = canMark ? await ask('annotation.getAnnotations') : null;
       const position = await ask('getPosition').catch(() => null);
       if (!from || from !== opened || !source || (canMark && !marks)) return null;
@@ -1469,15 +1484,16 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
         base: logBase,
         blank: from.blank,
         edits,
+        done,
         marks,
         password: encrypted ? (savePassword ?? '') : null,
         about: { name: source.name, kind, path: source.path, origin, position },
       };
     },
     async keep(id, changes, time) {
-      let bytes: Uint8Array;
+      let made: { bytes: Uint8Array; whole: boolean };
       try {
-        bytes = await makeCheckpoint(changes);
+        made = await makeCheckpoint(changes);
       } catch (e) {
         // The next one gets a new engine: this one may be broken.
         keeper.stop();
@@ -1486,23 +1502,31 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
         }
         throw e;
       }
-      await platform.keepCheckpoint({ ...changes.about, id, time }, bytes);
+      await platform.keepCheckpoint({ ...changes.about, id, time }, made.bytes);
+      return made.whole;
     },
     drop,
     hold(id) {
       void platform.holdCheckpoint(id);
       return () => void platform.freeCheckpoint(id);
     },
-    failed: (since) =>
+    failed(since) {
       showAlert(`Changes since ${at(since)} could not be kept. Save a copy now.`, 'error', [
         ['Save a copy', () => void saveDocument(true)],
-      ]),
+      ]);
+      saysNotKept = true;
+    },
+    works() {
+      if (saysNotKept) showAlert(null);
+    },
   });
 
   async function makeCheckpoint(from: {
     base: Uint8Array | null;
     blank: number | undefined;
     edits: string[];
+    /** How many of them the engine of the page has. */
+    done: number;
     marks: string | null;
     password: string | null;
     about: { name: string };
@@ -1513,7 +1537,12 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
     try {
       const locked = from.password !== null;
       if (locked) await doc.decrypt(from.password!);
-      for (const log of from.edits) await applyLog(doc, log);
+      // What the engine of the page refused, the user knows of.
+      let whole = true;
+      for (const [i, log] of from.edits.entries()) {
+        const kept = await applyLog(doc, log);
+        if (i >= from.done && kept.length < JSON.parse(log).ops.length) whole = false;
+      }
       const bytes =
         from.marks !== null
           ? await doc.annotate(from.marks)
@@ -1527,7 +1556,7 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
         void again.close();
         if (!kept) throw new Error('The copy has no password.');
       }
-      return bytes;
+      return { bytes, whole };
     } finally {
       void doc.close().catch(() => {});
     }
@@ -1644,6 +1673,7 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
     appliedUnsaved = false;
     taken = [];
     wentStale = behind = dropped = false;
+    halfDone = null;
     canUndo = false;
     canRedo = false;
     marksDirty = false;
@@ -3356,10 +3386,11 @@ export function mountViewer({ root, backend, keeper }: ViewerOptions) {
   async function smokeCheckpoint(password: string | null) {
     const about = { name: source!.name, path: null, origin: null, position: null };
     const marks = canMark ? await ask('annotation.getAnnotations') : null;
-    const bytes = await makeCheckpoint({
+    const { bytes } = await makeCheckpoint({
       base: logBase,
       blank: opened?.blank,
       edits: [],
+      done: 0,
       marks,
       password: encrypted ? (password ?? '') : null,
       about,
