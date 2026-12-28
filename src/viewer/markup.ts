@@ -9,8 +9,7 @@
 
   The strip is the apps' one: the two colours, bold, italic and underline, then
   the groups - the rest of the text tools; the lists; the table; the slide;
-  what goes in at the caret; the lines and the pages of a pdf - with a thin line
-  before each. Where the row does not fit it never wraps: groups close, one at a
+  what goes in at the caret; the lines of a pdf - with a thin line before each. Where the row does not fit it never wraps: groups close, one at a
   time, into a button that swaps the row for that group. In a wide window undo
   and redo stay at the end of the row; in a narrow one they are in the bar.
   `data-viewer-in` names a tool's group, `data-viewer-wide` names the group
@@ -20,7 +19,7 @@ import { icon, logo, type IconName } from './icons';
 
 const chevron =
   'relative -ml-0.5 flex h-7 w-4 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface';
-const divider = 'mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
+const divider = 'mx-0.5 sm:mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
 /* The corner mark of a group button. */
 const corner =
   'absolute bottom-1 right-1 h-1.5 w-1.5 bg-current opacity-60 [clip-path:polygon(100%_0,100%_100%,0_100%)]';
@@ -62,15 +61,6 @@ const labels = {
   ],
   unordered: ['•', '◦', '▪', '–', '✓'].map((bullet) => ({ label: { bullet }, name: bullet })),
 };
-
-/* The page edits of a pdf, in the names `odr.annotation` takes. */
-const pdfPages: { call: string; step: number; label: string; icon: IconName; turn: string }[] = [
-  { call: 'rotatePage', step: 0, label: 'Turn', icon: 'pageRotate', turn: '' },
-  { call: 'movePage', step: -1, label: 'Move page up', icon: 'chevron', turn: 'rotate-180' },
-  { call: 'movePage', step: 1, label: 'Move page down', icon: 'chevron', turn: '' },
-  { call: 'insertPage', step: 0, label: 'Blank page', icon: 'pageAdd', turn: '' },
-  { call: 'removePage', step: 0, label: 'Delete', icon: 'pageDelete', turn: '' },
-];
 
 const select =
   'h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs text-on-surface-variant transition-colors hover:bg-surface disabled:opacity-40';
@@ -231,6 +221,16 @@ function bar() {
     <p data-viewer-filename class="min-w-0 flex-1 truncate text-sm font-medium"></p>
 
     <button data-viewer-find-open hidden type="button" title="Search this document" aria-label="Search this document" aria-expanded="false" class="${round}">${icon('search')}</button>
+
+    <button
+      data-viewer-overview-open
+      hidden
+      type="button"
+      aria-expanded="false"
+      class="${round} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary"
+    >
+      ${icon('pages', 'h-4 w-4')}
+    </button>
 
     <button data-viewer-present hidden type="button" title="Present from this slide" aria-label="Present from this slide" class="${round}">${icon('present')}</button>
 
@@ -423,7 +423,7 @@ function bar() {
       ${icon('tableDelete', 'h-4 w-4')}
     </button>
   </div>
-  <button data-viewer-group="slide" hidden type="button" title="Slides" aria-label="Slides" class="${tool} relative">
+  <button data-viewer-group="slide" hidden type="button" title="Slide options" aria-label="Slide options" class="${tool} relative">
     ${icon('slide', 'h-4 w-4')}
     <span aria-hidden="true" class="${corner}"></span>
   </button>
@@ -578,20 +578,11 @@ function bar() {
       </button>
     </span>
   </div>
-  <button data-viewer-group="page" hidden type="button" title="Pages" aria-label="Pages" class="${tool} relative">
-    ${icon('page', 'h-4 w-4')}
-    <span aria-hidden="true" class="${corner}"></span>
-  </button>
-  <div data-viewer-pdf-pages data-viewer-in="page" hidden class="flex shrink-0 items-center gap-0.5">
-    <span data-viewer-wide="page" class="${divider}"></span>
-    ${pdfPages
-      .map(
-        (p) => `
-        <button data-viewer-pdf-page="${p.call}" data-viewer-pdf-step="${p.step}" type="button" title="${p.label}" aria-label="${p.label}" class="${tool}">
-          ${icon(p.icon, `h-4 w-4 ${p.turn}`)}
-        </button>`,
-      )
-      .join('')}
+  <div data-viewer-overview-strip data-viewer-in="quick" hidden class="flex shrink-0 items-center gap-0.5">
+    <span data-viewer-overview-line class="${divider} max-sm:hidden"></span>
+    <button data-viewer-overview-open type="button" aria-expanded="false" class="${tool} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary">
+      ${icon('pages', 'h-4 w-4')}
+    </button>
   </div>
 </div>
   <span class="hidden shrink-0 items-center gap-0.5 sm:flex">
@@ -773,13 +764,77 @@ function sheets() {
 </div>`;
 }
 
+/* The pages of a pdf, the slides of a presentation or the sheets of a workbook,
+   beside the document, or over it in a narrow window. The viewer sets the title
+   and picks the entries of the menu; see `overview.ts`. */
+function overview() {
+  return `
+  <aside
+    data-viewer-overview
+    hidden
+    class="fixed inset-0 z-40 flex select-none flex-col bg-surface-container text-on-surface in-data-beside:static in-data-beside:z-auto in-data-beside:w-52 in-data-beside:shrink-0 in-data-beside:border-r in-data-beside:border-outline-variant"
+  >
+    <div class="flex shrink-0 items-center gap-2 px-4 py-2.5 in-data-beside:px-3 in-data-beside:py-2">
+      <h2 data-viewer-overview-title class="min-w-0 flex-1 truncate text-sm font-medium"></h2>
+      <span data-viewer-overview-history hidden class="flex items-center gap-1 in-data-beside:hidden">
+        <button data-viewer-undo type="button" disabled title="Undo" aria-label="Undo" class="${round}">
+          ${icon('undo', 'h-4 w-4')}
+        </button>
+        <button data-viewer-redo type="button" disabled title="Redo" aria-label="Redo" class="${round}">
+          ${icon('redo', 'h-4 w-4')}
+        </button>
+      </span>
+      <button data-viewer-overview-close type="button" title="Close" aria-label="Close" class="${round}">
+        ${icon('close', 'h-4 w-4')}
+      </button>
+    </div>
+    <ol
+      data-viewer-overview-list
+      class="relative grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2 overflow-y-auto px-3 pb-4 in-data-beside:grid-cols-1 in-data-beside:px-2"
+    >
+    </ol>
+  </aside>`;
+}
+
+function overviewMenu() {
+  const row =
+    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-container disabled:opacity-40 disabled:hover:bg-transparent';
+  return `
+<div
+  data-viewer-overview-menu
+  hidden
+  role="menu"
+  class="fixed z-50 w-52 rounded-xl border border-outline-variant bg-surface p-1.5 text-on-surface shadow-lg"
+>
+  <button data-viewer-part="turn" role="menuitem" type="button" class="${row}">
+    ${icon('pageRotate', 'h-4 w-4')}<span></span>
+  </button>
+  <button data-viewer-part="new" role="menuitem" type="button" class="${row}">
+    ${icon('pageAdd', 'h-4 w-4')}<span></span>
+  </button>
+  <button data-viewer-part="up" role="menuitem" type="button" class="${row}">
+    ${icon('chevron', 'h-4 w-4 rotate-180')}<span></span>
+  </button>
+  <button data-viewer-part="down" role="menuitem" type="button" class="${row}">
+    ${icon('chevron', 'h-4 w-4')}<span></span>
+  </button>
+  <button data-viewer-part="delete" role="menuitem" type="button" class="${row}">
+    ${icon('pageDelete', 'h-4 w-4')}<span></span>
+  </button>
+</div>`;
+}
+
 export function windowMarkup() {
   return `
 ${bar()}
 <main class="min-h-0 flex-1">
   ${panel()}
   <div data-viewer-result hidden class="flex h-full flex-col">
-    <div data-viewer-frame-host class="min-h-0 w-full flex-1 bg-surface-container"></div>
+    <div class="flex min-h-0 flex-1">
+      ${overview()}
+      <div data-viewer-frame-host class="h-full min-w-0 flex-1 bg-surface-container"></div>
+    </div>
+    ${overviewMenu()}
 ${sheets()}
   </div>
 </main>`;
