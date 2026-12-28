@@ -7,7 +7,7 @@ import { mountViewer } from './viewer/viewer';
 const root = document.getElementById('app');
 if (!root) throw new Error('no #app');
 
-const viewer = mountViewer({ root, backend: new WasmBackend() });
+const viewer = mountViewer({ root, backend: new WasmBackend(), keeper: new WasmBackend() });
 
 const smoke = await platform.smokePath();
 if (smoke) {

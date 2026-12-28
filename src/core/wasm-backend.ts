@@ -61,6 +61,14 @@ export class WasmBackend implements Backend {
     return this.loading;
   }
 
+  stop() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.loading = null;
+    for (const call of this.calls.values()) call.reject(new EngineError('Closed', 'The engine was stopped.'));
+    this.calls.clear();
+  }
+
   private loaded() {
     if (!this.info) throw new Error('The engine is not loaded.');
     return this.info;
