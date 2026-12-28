@@ -439,6 +439,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
       removed. Its permissions can refuse that and still take marks. */
   let canArrange = false;
   let canPresent = false;
+  let isDrawing = false;
   /** A slide show runs. */
   let presenting = false;
   /** The scale of the text, 1 being the size the document states; null where
@@ -1440,6 +1441,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
     inTable = false;
     canArrange = false;
     canPresent = false;
+    isDrawing = false;
     paintPresenting(false);
     textScale = null;
     showScale(false);
@@ -1973,7 +1975,9 @@ export function mountViewer({ root, backend }: ViewerOptions) {
         const allowed = await doc.permissions();
         return !allowed || allowed.assemble || allowed.modifyContents;
       }));
-    canPresent = (await doc.meta().catch(() => ({}) as Record<string, unknown>)).documentType === 'presentation';
+    const kind = (await doc.meta().catch(() => ({}) as Record<string, unknown>)).documentType;
+    canPresent = kind === 'presentation';
+    isDrawing = kind === 'drawing';
     overviewKind = markableFormat ? 'page' : canPresent ? 'slide' : spreadsheet ? 'sheet' : null;
 
     setBusy(`Rendering ${src.name}…`);
@@ -2302,9 +2306,10 @@ export function mountViewer({ root, backend }: ViewerOptions) {
 
   /* Runs `insert` if the text has a caret to put something at. If not, the pen
      goes down, as it takes the caret away, and a message asks for one. A slide
-     takes a picture without a caret. */
-  async function atTheCaret(insert: () => void) {
-    if (!gestures.includes('insertSlide') && !(await question({ odrViewer: true, type: 'hasCaret' }))) {
+     and a drawing take a picture without a caret. */
+  async function atTheCaret(insert: () => void, what?: string) {
+    const free = gestures.includes('insertSlide') || (isDrawing && what === 'picture');
+    if (!free && !(await question({ odrViewer: true, type: 'hasCaret' }))) {
       if (drawing) await arm(null);
       showAlert('Put the cursor in the text first.', 'warn');
       return;
@@ -2324,7 +2329,7 @@ export function mountViewer({ root, backend }: ViewerOptions) {
           if (what === 'picture') imageInput.click();
           else if (what === 'comment') showComment(true);
           else call('editing.insertTable', { rows: 3, columns: 3 });
-        }),
+        }, what),
       );
     });
   }
