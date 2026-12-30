@@ -23,7 +23,8 @@ src/viewer/overview.ts     the pages, slides or sheets beside the document
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus, recents: everything from Tauri
-src-tauri/src/lib.rs       file access, window routing, print windows, smoke mode
+src-tauri/src/lib.rs       window routing, print windows, smoke mode
+src-tauri/src/files.rs     reads and writes of the files of the user
 src-tauri/src/title_bar.rs what the system says about title bars, the shortcuts, the snap layouts
 src-tauri/src/checkpoints.rs the checkpoints in the data directory of the app
 src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focused window
@@ -58,7 +59,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 - **An event for one window needs a listener with a target.** `hear` in
   `platform.ts` has it. Without one, the other windows hear it too.
 - **A save writes a temporary file beside the target and renames it over the
-  target**, so a failed save never leaves half a document.
+  target**, so a failed save never leaves half a document. A symbolic link
+  stays, and its file is written. A file that changed on the disk since it was
+  opened is not overwritten: the save asks for another place.
 - **A checkpoint never touches the user's file.** Unsaved changes go into a
   second decode in an engine of its own, and the result into the data directory
   of the app. A document with a password is kept only encrypted, and its raw
@@ -81,6 +84,8 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 ## Checks
 
 - `npm run check` type-checks the frontend.
+- `cargo test` in `src-tauri/` tests the file access. It needs `dist/`, so run
+  `npm run build` first.
 - `node test/smoke.mjs <app binary>` opens every file in `test/documents/` in
   the built app and saves a copy. CI runs it on all three systems. A file named
   `*-<password>.<ext>` opens with that password.

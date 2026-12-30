@@ -5,18 +5,15 @@
 //! window, and shows the print window.
 
 mod checkpoints;
+mod files;
 mod menu;
 mod title_bar;
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use percent_encoding::percent_decode_str;
-use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_window_state::StateFlags;
 
@@ -53,63 +50,6 @@ fn refuse_print_window(window: &WebviewWindow) -> Result<(), String> {
         return Err("a print window cannot do this".into());
     }
     Ok(())
-}
-
-/// The bytes of a file, as an `ArrayBuffer` on the frontend.
-#[tauri::command]
-fn read_file(window: WebviewWindow, path: String) -> Result<Response, String> {
-    refuse_print_window(&window)?;
-    fs::read(&path)
-        .map(Response::new)
-        .map_err(|e| e.to_string())
-}
-
-/// Writes the raw body of the request to the path in the `x-path` header.
-#[tauri::command]
-fn write_file(window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
-    refuse_print_window(&window)?;
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("the body must be raw bytes".into());
-    };
-    let header = request
-        .headers()
-        .get("x-path")
-        .ok_or("no x-path header")?
-        .to_str()
-        .map_err(|e| e.to_string())?;
-    let path = percent_decode_str(header)
-        .decode_utf8()
-        .map_err(|e| e.to_string())?;
-    write_atomically(Path::new(path.as_ref()), bytes).map_err(|e| e.to_string())
-}
-
-/// Writes into a temporary file beside the target, then renames it over the
-/// target. So a failed write never leaves half a document.
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = dir.join(format!(".{name}.{}.saving", std::process::id()));
-
-    let result = (|| {
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        if let Ok(meta) = fs::metadata(path) {
-            fs::set_permissions(&temp, meta.permissions())?;
-        }
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
 }
 
 /// The files that wait for the calling window. After this call, the window
@@ -154,14 +94,10 @@ fn tell_open(
     Ok(())
 }
 
-fn real(path: &str) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
-}
-
 /// The path under which the calling window has the file open. Where another
 /// window has it, that one opens `hand`, or shows the file, and the answer is
 /// empty.
-#[tauri::command]
+#[tauri::command(async)]
 fn find_open(
     app: AppHandle,
     window: WebviewWindow,
@@ -170,11 +106,14 @@ fn find_open(
     hand: Option<String>,
 ) -> Result<Option<String>, String> {
     refuse_print_window(&window)?;
-    let wanted = real(&path);
+    let wanted = files::resolve(Path::new(&path));
     let open = state.shared.lock().unwrap().open.clone();
     let has = |label: &str| {
-        open.get(label)
-            .and_then(|paths| paths.iter().find(|p| real(p) == wanted))
+        open.get(label).and_then(|paths| {
+            paths
+                .iter()
+                .find(|p| files::resolve(Path::new(p)) == wanted)
+        })
     };
     if let Some(own) = has(window.label()) {
         return Ok(Some(own.clone()));
@@ -197,16 +136,21 @@ fn find_open(
 
 /// Where a file is open: its path in the calling window, and whether another
 /// window has it.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_at(
     window: WebviewWindow,
     state: tauri::State<'_, State>,
     path: String,
 ) -> Result<(Option<String>, bool), String> {
     refuse_print_window(&window)?;
-    let wanted = real(&path);
+    let wanted = files::resolve(Path::new(&path));
     let open = state.shared.lock().unwrap().open.clone();
-    let has = |paths: &Vec<String>| paths.iter().find(|p| real(p) == wanted).cloned();
+    let has = |paths: &Vec<String>| {
+        paths
+            .iter()
+            .find(|p| files::resolve(Path::new(p)) == wanted)
+            .cloned()
+    };
     let here = open.get(window.label()).and_then(has);
     let elsewhere = open
         .iter()
@@ -501,8 +445,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            read_file,
-            write_file,
+            files::read_file,
+            files::write_file,
+            files::file_origin,
             take_launch,
             open_window,
             tell_open,
@@ -517,14 +462,12 @@ pub fn run() {
             smoke_path,
             smoke_report,
             checkpoints::keep_checkpoint,
-            checkpoints::keep_log,
             checkpoints::list_checkpoints,
             checkpoints::read_checkpoint,
             checkpoints::drop_checkpoint,
             checkpoints::discard_checkpoint,
             checkpoints::hold_checkpoint,
             checkpoints::free_checkpoint,
-            checkpoints::file_origin,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the application")
