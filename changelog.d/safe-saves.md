@@ -1,0 +1,5 @@
+- A save no longer overwrites a file that another program changed. It asks for another place
+- A save through a symbolic link keeps the link and writes the file it leads to
+- Saving takes a cell you are still typing in, and closing the document asks about it
+- Darken Documents keeps your place, and what you are typing in a cell
+- Large files and slow drives no longer hold up the other windows

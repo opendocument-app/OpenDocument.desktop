@@ -8,14 +8,15 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{refuse_print_window, write_atomically};
+use crate::files::write_atomically;
+use crate::refuse_print_window;
 
 /// What nobody restored in this time is deleted.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -55,11 +56,11 @@ fn dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// The path of one, for an id that can be nothing but a file name.
-fn path_of(app: &AppHandle, id: &str, extension: &str) -> Result<PathBuf, String> {
+fn path_of(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("not a checkpoint".into());
     }
-    Ok(dir(app)?.join(format!("{id}.{extension}")))
+    Ok(dir(app)?.join(format!("{id}.checkpoint")))
 }
 
 /// The JSON line of a checkpoint.
@@ -94,13 +95,12 @@ pub fn keep_checkpoint(
         .map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     let id = value["id"].as_str().ok_or("no id")?;
-    let path = path_of(&app, id, "checkpoint")?;
+    let path = path_of(&app, id)?;
 
     let mut content = value.to_string().into_bytes();
     content.push(b'\n');
     content.extend_from_slice(bytes);
     write_atomically(&path, &content).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(path.with_extension("log"));
     if app
         .state::<Checkpoints>()
         .0
@@ -108,30 +108,6 @@ pub fn keep_checkpoint(
         .unwrap()
         .dropped
         .contains(id)
-    {
-        let _ = fs::remove_file(&path);
-    }
-    Ok(())
-}
-
-/// Keeps the raw changes beside the last good checkpoint.
-#[tauri::command(async)]
-pub fn keep_log(
-    app: AppHandle,
-    window: WebviewWindow,
-    id: String,
-    log: String,
-) -> Result<(), String> {
-    refuse_print_window(&window)?;
-    let path = path_of(&app, &id, "log")?;
-    write_atomically(&path, log.as_bytes()).map_err(|e| e.to_string())?;
-    if app
-        .state::<Checkpoints>()
-        .0
-        .lock()
-        .unwrap()
-        .dropped
-        .contains(&id)
     {
         let _ = fs::remove_file(&path);
     }
@@ -189,7 +165,7 @@ pub fn read_checkpoint(
     id: String,
 ) -> Result<Response, String> {
     refuse_print_window(&window)?;
-    let mut content = fs::read(path_of(&app, &id, "checkpoint")?).map_err(|e| e.to_string())?;
+    let mut content = fs::read(path_of(&app, &id)?).map_err(|e| e.to_string())?;
     let line = content
         .iter()
         .position(|&b| b == b'\n')
@@ -217,9 +193,7 @@ pub fn discard_checkpoint(app: AppHandle, window: WebviewWindow, id: String) -> 
 }
 
 fn remove(app: &AppHandle, ids: &mut Ids, id: String) -> Result<(), String> {
-    for extension in ["checkpoint", "log"] {
-        let _ = fs::remove_file(path_of(app, &id, extension)?);
-    }
+    let _ = fs::remove_file(path_of(app, &id)?);
     ids.held.remove(&id);
     ids.dropped.insert(id);
     Ok(())
@@ -245,22 +219,4 @@ pub fn hold_checkpoint(
 #[tauri::command]
 pub fn free_checkpoint(state: tauri::State<'_, Checkpoints>, id: String) {
     state.0.lock().unwrap().held.remove(&id);
-}
-
-/// The size and the modification time of a file, to tell if it changed.
-#[derive(serde::Serialize)]
-pub struct Origin {
-    size: u64,
-    modified: u64,
-}
-
-#[tauri::command]
-pub fn file_origin(window: WebviewWindow, path: String) -> Option<Origin> {
-    refuse_print_window(&window).ok()?;
-    let meta = fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(Origin {
-        size: meta.len(),
-        modified: modified.as_millis() as u64,
-    })
 }

@@ -45,6 +45,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npx tauri build
+      - run: cargo test --locked
+        working-directory: src-tauri
 
       # Opens every file in test/documents in the built app, and saves a copy.
       - name: Smoke test

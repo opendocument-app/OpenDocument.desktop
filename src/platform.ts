@@ -48,11 +48,6 @@ export async function keepCheckpoint(about: Checkpoint, bytes: Uint8Array): Prom
   await invoke('keep_checkpoint', bytes, { headers: { 'x-about': encodeURIComponent(JSON.stringify(about)) } });
 }
 
-/** Keeps the raw changes beside the last checkpoint that could be made. */
-export function keepLog(id: string, log: string) {
-  return invoke<void>('keep_log', { id, log });
-}
-
 /** The checkpoints that no window has open, the newest first. */
 export async function checkpoints(): Promise<Checkpoint[]> {
   return (await invoke<Checkpoint[]>('list_checkpoints')).sort((a, b) => b.time - a.time);

@@ -1042,9 +1042,13 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     });
   }
 
+  function closeCell() {
+    post({ odrViewer: true, type: 'closeCell' });
+  }
+
   /* A cell still open is taken first: its editor would stay over the other sheet. */
   function turnToSheet(index: number) {
-    post({ odrViewer: true, type: 'closeCell' });
+    closeCell();
     call('setPage', index);
   }
 
@@ -1447,6 +1451,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
   }
 
+  /* Whether the page has edits that it did not hand over. It takes what a cell
+     holds only as the cell closes, so that comes first. True without an answer. */
+  async function hasPageEdits() {
+    closeCell();
+    const log: string | null = await ask('editing.getOperations').catch(() => null);
+    return log === null || JSON.parse(log).ops.length > 0;
+  }
+
   /* One save or print after the other: each starts with what the engine has. */
   let last: Promise<unknown> = Promise.resolve();
   function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
@@ -1478,23 +1490,34 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     A sheet is recalculated before the save. If that changed cells the page
     does not show anew, the workbook renders again, so the page shows what the
     file holds. True where the file has it all.
+
+    A file that another program changed is not overwritten, unless "Save As"
+    picked it.
   */
   async function saveDocument(as = false): Promise<boolean> {
     if (!currentDoc || !source || !(canEdit || canMark)) return false;
     const doc = currentDoc;
     showAlert(null);
-    const extension = extensionOf(source.name);
-    let target = source.path;
-    if (as || !target) {
-      target = await platform.pickSaveTarget(source.path ?? source.name, extension);
-      if (!target || currentDoc !== doc) return false;
-      if (await pane?.isOpen(target)) {
-        showAlert(`${platform.baseName(target)} is open too. Close it first, or pick another name.`);
+    let picked: string | null = null;
+    if (as || !source.path) {
+      picked = await platform.pickSaveTarget(source.path ?? source.name, extensionOf(source.name));
+      if (!picked || currentDoc !== doc) return false;
+      if (await pane?.isOpen(picked)) {
+        showAlert(`${platform.baseName(picked)} is open too. Close it first, or pick another name.`);
         return false;
       }
     }
-    const path = target;
-    return (await alone(() => (currentDoc === doc ? writeTo(path) : undefined))) ?? false;
+    const save = async () => {
+      // The save before this one can have changed the path.
+      const target = picked ?? source?.path;
+      if (currentDoc !== doc || !target) return false;
+      if (!picked && (await fileChanged(target))) {
+        if (currentDoc === doc) leaveFile();
+        return false;
+      }
+      return currentDoc === doc && writeTo(target);
+    };
+    return (await alone(save)) ?? false;
   }
 
   async function writeTo(target: string): Promise<boolean> {
@@ -1581,9 +1604,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     } catch (e) {
       // The next one gets a new engine: this one may be broken.
       keeper.stop();
-      if (changes.password === null) {
-        await platform.keepLog(id, JSON.stringify(changes.marks ?? changes.edits)).catch(() => {});
-      }
       throw e;
     }
     await platform.keepCheckpoint({ ...changes.about, id, time }, made.bytes);
@@ -1689,6 +1709,20 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (changed && restored) sayChanged();
   }
 
+  /** Whether the file is another one than was opened or last saved. */
+  async function fileChanged(path: string) {
+    const now = await platform.fileOrigin(path);
+    return now !== null && origin !== null && !sameOrigin(origin, now);
+  }
+
+  /* The file belongs to another program now, so a save asks for a place. */
+  function leaveFile() {
+    source = { ...source!, path: null, origin: null };
+    showName();
+    paintChrome();
+    sayChanged();
+  }
+
   const sameOrigin = (a: platform.Origin | null, b: platform.Origin | null) =>
     a?.size === b?.size && a?.modified === b?.modified;
 
@@ -1767,8 +1801,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     root.inert = true;
     let clean = true;
     if (modeOn && canEdit) {
-      const log = await ask('editing.getOperations').catch(() => null);
-      clean = log !== null && !JSON.parse(log).ops.length;
+      clean = !(await hasPageEdits());
     } else if (modeOn) {
       // Its answer comes after what the page had to say before.
       await ask('getPosition').catch(() => null);
@@ -1937,8 +1970,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!frame) return false;
     const focused = document.activeElement === frame;
     frame.inert = true;
-    const log = await ask('editing.getOperations').catch(() => null);
-    if (log && !JSON.parse(log).ops.length) return true;
+    if (!(await hasPageEdits())) return true;
     frame.inert = false;
     if (focused) frame.focus();
     return false;
@@ -2600,8 +2632,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const { name, path, bytes } = source!;
     const position = await ask('getPosition').catch(() => null);
     // A cell that is still open has a change the page did not report yet.
-    const open = modeOn && canEdit ? await ask('editing.getOperations') : null;
-    if (!dirty() && !(open && JSON.parse(open).ops.length)) {
+    const open = modeOn && canEdit && (await hasPageEdits());
+    if (!dirty() && !open) {
       // The other window reads the file, so it has to be the one shown here.
       const now = path && (await platform.fileOrigin(path).catch(() => null));
       if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
@@ -2639,18 +2671,20 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!now || !origin || sameOrigin(origin, now)) return;
     const bytes = await platform.readFile(from.path).catch(() => null);
     if (!bytes || currentDoc !== doc || source !== from || busy) return;
-    const position = await ask('getPosition').catch(() => null);
-    if (currentDoc !== doc) return;
-    if (!dirty() && (!canEdit || (await holdStill()))) {
-      if (currentDoc !== doc) return;
-      await openSafely({ ...from, bytes, origin: now }, savePassword, parents);
-      if (currentDoc && source?.bytes === bytes) positionOnReady = position;
-      return;
-    }
-    if (currentDoc !== doc) return;
-    source = { ...from, path: null, origin: null };
-    showName();
-    sayChanged();
+    if (!(await reopen({ ...from, bytes, origin: now })) && currentDoc === doc) leaveFile();
+  }
+
+  /* Opens `from` in the place of the document, where the reader was. False
+     where the document has changes, also in a cell that is still open: it stays. */
+  async function reopen(from: Source): Promise<boolean> {
+    const doc = currentDoc;
+    const position = currentFrame && (await ask('getPosition').catch(() => null));
+    if (currentDoc !== doc || dirty()) return false;
+    if (canEdit && currentFrame && !(await holdStill())) return false;
+    if (currentDoc !== doc) return false;
+    await openSafely(from, savePassword, parents);
+    if (currentDoc && source === from) positionOnReady = position;
+    return true;
   }
 
   function sayChanged() {
@@ -2706,14 +2740,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* Renders the open document again, for a new colour scheme. */
   async function reload() {
-    if (!source || !currentDoc) return;
-    if (dirty()) {
-      showAlert('The new setting applies to the next document. Save this one first to see it here.', 'warn');
-      return;
-    }
-    const again = source;
-    const password = savePassword;
-    await openSafely(again.bytes ? { ...again, bytes: again.bytes } : again, password, parents);
+    if (!source || !currentDoc || moving) return;
+    const doc = currentDoc;
+    if ((await reopen({ ...source, origin })) || currentDoc !== doc) return;
+    showAlert('The new setting applies to the next document. Save this one first to see it here.', 'warn');
   }
 
   // The landing panel.

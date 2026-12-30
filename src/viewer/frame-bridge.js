@@ -137,11 +137,13 @@
 
   /*
     Hands the changes over and starts a new log, in one go: with two calls,
-    what is typed between them would be in neither log.
+    what is typed between them would be in neither log. A cell that is still
+    open closes first, because the log does not have it before.
   */
   /** @param {number} id */
   function take(id) {
     try {
+      closeCell();
       var log = odr.editing.getOperations();
       odr.editing.committed();
       post({ type: 'taken', id: id, value: log });

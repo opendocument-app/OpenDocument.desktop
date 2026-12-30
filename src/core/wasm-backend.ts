@@ -54,17 +54,20 @@ export class WasmBackend implements Backend {
   }
 
   load(): Promise<void> {
-    this.loading ??= this.call<typeof this.info>({ op: 'load' }).then(
-      (info) => {
-        this.info = info;
-      },
-      (e) => {
-        // A failed start can be tried again.
-        this.loading = null;
-        throw e;
-      },
-    );
+    this.loading ??= this.loadWorker();
     return this.loading;
+  }
+
+  private async loadWorker() {
+    const loaded = this.call<typeof this.info>({ op: 'load' });
+    const worker = this.worker;
+    try {
+      this.info = await loaded;
+    } catch (e) {
+      // A worker that did not start never will, so the next `load` gets a new one.
+      if (this.worker === worker) this.stop();
+      throw e;
+    }
   }
 
   stop() {
