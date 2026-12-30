@@ -24,7 +24,14 @@ src/viewer/page.ts         what the parts of the viewer may ask of the rendered 
 src/viewer/parts.ts        what the overview lists, its pictures, the changes to the parts
 src/viewer/overview.ts     the overview itself: the list, its menu, the drag
 src/viewer/sheet-tabs.ts   the tabs of a workbook and their menu
-src/viewer/colour-tools.ts the colours of the edit strip and the palette
+src/viewer/edit-offers.ts  what a page takes of edits, and the hint for it
+src/viewer/edit-strip.ts   the edit strip, made of the tools below
+src/viewer/strip-layout.ts closes groups of the strip into buttons where it is narrow
+src/viewer/format-tools.ts font, size, alignment, lists and indents
+src/viewer/colour-tools.ts the colours and the palette
+src/viewer/structure-tools.ts rows and columns, and slides
+src/viewer/insert-tools.ts pictures, tables, comments, the pen of a document
+src/viewer/mark-tools.ts   the marks of a pdf
 src/viewer/signature.ts    the signature pad
 src/viewer/comment-form.ts the strip a comment is typed into
 src/viewer/search.ts       the search strip
@@ -54,7 +61,8 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   with an opaque origin, so it cannot reach Tauri.
 - **A part of the viewer owns its controls and its state.** `viewer.ts` makes
   each with `create*`, gives it a `Page` or a small host, and calls only what it
-  returns. No part knows another, and none but `viewer.ts` uses Tauri.
+  returns. No part knows another, and none but `viewer.ts` uses Tauri. The edit
+  strip does the same for its tools.
 - **One viewer per document, several in a window.** Each has a pane of the grid
   with its own bar, frame and state, and the start screen is a pane too. A pane
   never moves in the page, because a frame that moves loads again. Each

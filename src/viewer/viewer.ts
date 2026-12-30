@@ -20,18 +20,16 @@ import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../rece
 import { createAutosave } from './autosave';
 import { createChanges } from './changes';
 import { makeCheckpoint, type CheckpointSource } from './checkpoint';
-import { createColourTools } from './colour-tools';
-import { createCommentForm } from './comment-form';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
+import { editHint, NO_OFFERS } from './edit-offers';
+import { createEditStrip } from './edit-strip';
 import { paneMarkup, recentItem, toneOf } from './markup';
 import type { Elsewhere, PaneEvents } from './shell';
 import { applyLog } from './apply-log';
 import { createParts, type PartKind } from './parts';
-import { pictureOf } from './picture';
 import { createSearch } from './search';
 import { createSheetTabs } from './sheet-tabs';
-import { createSignature, SIGNATURE_INK } from './signature';
 import { createTextScale, keptTextScale } from './text-scale';
 
 /*
@@ -52,9 +50,6 @@ const DROP_ACTIVE = ['border-primary', 'bg-primary-container/30'];
 const IDLE_TITLE = 'Start';
 const IDLE_HINT = 'Make a new document, or open one. You can also drop a file anywhere in this window.';
 
-/* The width of a line that the Draw tool makes. */
-const INK_WIDTH = 2;
-
 /*
   What the window says when the page refuses an edit. The page reports a
   reason and an English message for a console. The host chooses the words.
@@ -73,30 +68,6 @@ const REFUSALS: Record<string, string> = {
   sheetCut: 'That part of the sheet is past what the app shows, so it cannot be edited here.',
   lastPage: 'A presentation keeps at least one slide.',
 };
-
-/* What can go in at the caret, and the call of `odr.editing` that puts it
-   there. A text takes all three, a slide only the picture. */
-const INSERTS: Record<string, string> = {
-  picture: 'insertImage',
-  table: 'insertTable',
-  comment: 'insertComment',
-};
-
-/* The row and column edits of a sheet, as the table of a text takes them at
-   the caret's cell. */
-const TABLE_EDITS: Record<string, string> = {
-  insertRows: 'insertTableRow',
-  deleteRows: 'removeTableRow',
-  insertColumns: 'insertTableColumn',
-  deleteColumns: 'removeTableColumn',
-  removeTable: 'removeTable',
-};
-
-/* `#rrggbb` to the 0..1 rgb triple that the annotator takes. */
-function rgbOf(hex: string): number[] {
-  const n = parseInt(hex.slice(1), 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-}
 
 /*
   An archive entry the listing carries inline, as a base64 `data:` url. The
@@ -208,39 +179,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const penMark = find('pen-mark');
   const saveBtn = find<HTMLButtonElement>('save');
   const printBtn = find<HTMLButtonElement>('print');
-  const strip = find('strip');
-  const tools = find('tools');
-  const backBtn = find<HTMLButtonElement>('back');
-  const groupBtns = all<HTMLButtonElement>('group');
-  const groupedEls = all('in');
-  const wideEls = all('wide');
-  const formatGroup = find('format');
-  const styleBtns = all<HTMLButtonElement>('style');
-  const alignBtns = all<HTMLButtonElement>('align');
-  const structureGroup = find('structure');
-  const structureBtns = all<HTMLButtonElement>('structure-call');
-  const sizeSelect = find<HTMLSelectElement>('size');
-  const sizeStepBtns = all<HTMLButtonElement>('size-step');
-  const slidesGroup = find('slides');
-  const slideOnly = all('slide-only');
-  const slideBtns = all<HTMLButtonElement>('slide-call');
-  const layoutSelect = find<HTMLSelectElement>('layout');
-  const keyedEls = all('key');
-  const fontSelect = find<HTMLSelectElement>('font');
-  const listsGroup = find('lists');
-  const indentBtns = all<HTMLButtonElement>('indent');
-  const labelSelect = find<HTMLSelectElement>('label');
-  const restartBtn = find<HTMLButtonElement>('restart');
-  const insertsGroup = find('inserts');
-  const insertBtns = all<HTMLButtonElement>('insert');
-  const imageInput = find<HTMLInputElement>('image');
-  const drawGroup = find('drawing');
-  const drawBtns = all<HTMLButtonElement>('draw');
-  const signToast = find('sign-toast');
   const presentBtn = find<HTMLButtonElement>('present');
   const presentStopBtn = find<HTMLButtonElement>('present-stop');
-  const markGroups = all('mark');
-  const toolBtns = all<HTMLButtonElement>('tool');
   const history = find('history');
   /* In the bar in a narrow window, at the end of the strip in a wide one. */
   const undoBtns = all<HTMLButtonElement>('undo');
@@ -262,8 +202,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let busy = false;
 
   let spreadsheet = false;
-  /** The page adds, removes and moves sheets: an editable workbook, no csv. */
-  let sheetEdits = false;
   /** The names of the sheets: the engine's views after the first, and after an
       edit what the page answers. */
   let sheetNames: string[] = [];
@@ -271,30 +209,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let pageIndex = 0;
 
   let canEdit = false;
-  let canFormat = false;
   let canMark = false;
-  let sheet = false;
   let editOnReady = false;
   let modeOn = false;
-  let armedTool: string | null = null;
   let canUndo = false;
   let canRedo = false;
   let currentZoom = 1;
-  /** The layouts a new slide starts from; a presentation has some. */
-  let slideLayouts: string[] = [];
-  let textBoxes = false;
-  /** The keys `odr.editing.format` takes in this document. */
-  let formatKeys: string[] = [];
-  /** The calls of `odr.editing` this page takes. */
-  let gestures: string[] = [];
-  /** The pen or the eraser of a document, armed until it is pressed again. */
-  let drawing: 'pen' | 'eraser' | null = null;
-  /** What can go in at the caret: `picture`, `table`, `comment`. */
-  let inserts: string[] = [];
-  /** Whether the caret is in a table of a text. */
-  let inTable = false;
-  /** The kind of list the selection is in. */
-  let list: string | null = null;
+  /** What the page takes, once it is ready. */
+  let offers = NO_OFFERS;
   /** Whether the pages of the open pdf can be moved, turned, added and
       removed. Its permissions can refuse that and still take marks. */
   let canArrange = false;
@@ -344,10 +266,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     escape: closeTopmost,
     find: () => search.open(),
     next: (step) => pane?.onNext(step),
-    table(inside) {
-      inTable = inside;
-      paintChrome();
-    },
+    table: (inside) => strip.showInTable(inside),
     link: platform.openLink,
     entry(path, save, name) {
       if (isArchive) void openEntry(path, save, name);
@@ -358,29 +277,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const newChanges = () => createChanges({ page: frame, editing: () => modeOn, handedOver: keepSoon });
   let changes = newChanges();
 
-  const format = (style: Record<string, unknown>) => call('editing.format', style);
-
   const search = createSearch(root, frame);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
-  const signature = createSignature(root, () => armSignature());
-
-  const comment = createCommentForm(root, {
-    async insert(content) {
-      const stays = frame.watch();
-      const done = await ask('editing.insertComment', content).catch(() => false);
-      return done === true && stays();
+  const strip = createEditStrip(root, signal, {
+    frame,
+    focusPage() {
+      if (inFront()) frame.focus();
     },
-    focusPage: frame.focus,
-  });
-
-  const colours = createColourTools(root, signal, {
-    apply(tool, hex) {
-      if (tool.startsWith('mark:')) recolourMark(tool.slice(5));
-      // The pen takes the colour at once, and a colour picked for it arms it.
-      else if (tool === 'pen') inTurn(() => arm('pen'));
-      else format({ [tool]: hex });
-    },
-    documentColours: async () => (canEdit ? ask('editing.documentColors') : null),
+    say: (message) => showAlert(message, 'warn'),
   });
 
   const sheetTabs = createSheetTabs(root, signal, {
@@ -411,7 +315,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     setCurrent(index) {
       pageIndex = index;
     },
-    slideLayout,
+    slideLayout: strip.slideLayout,
     inTurn,
     say: (message) => showAlert(message, 'warn'),
   });
@@ -626,31 +530,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       saidDirty = !saidDirty;
       pane?.onDirty(saidDirty);
     }
-    const changeable = canEdit || canMark;
-    penBtn.hidden = !changeable;
-    saveBtn.hidden = !(changeable && (modeOn || changes.dirty() || source?.path === null));
-    penEdit.hidden = canMark;
-    penMark.hidden = !canMark;
-    const penLabel = modeOn
-      ? 'Done'
-      : canMark
-        ? canArrange
-          ? 'Mark up this PDF, or change its pages'
-          : 'Mark up this PDF'
-        : 'Edit this document';
-    // what to do with the frame, where the strip has no room to say it
-    penBtn.title = modeOn ? `${penLabel}. ${editHint()}` : penLabel;
-    penBtn.setAttribute('aria-label', penLabel);
-    penBtn.setAttribute('aria-pressed', String(modeOn));
-    penIcon.classList.toggle('sm:hidden', modeOn);
-    penDone.hidden = !modeOn;
-    penBtn.classList.toggle('sm:px-3', modeOn);
-    penBtn.classList.toggle('bg-primary', modeOn);
-    penBtn.classList.toggle('text-on-primary', modeOn);
-    penBtn.classList.toggle('border-transparent', modeOn);
-    penBtn.classList.toggle('border-outline', !modeOn);
-    penBtn.classList.toggle('hover:bg-surface', !modeOn);
-
+    paintPen();
+    saveBtn.hidden = !((canEdit || canMark) && (modeOn || changes.dirty() || source?.path === null));
     // A document that was never saved has no file yet, so its first save is a
     // "Save As". That works also without changes.
     saveBtn.disabled = !(changes.dirty() || (source !== null && source.path === null));
@@ -662,140 +543,38 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     textScale.setCompact(modeOn);
     printBtn.classList.toggle('max-sm:hidden', !saveBtn.hidden);
 
-    strip.hidden = !modeOn;
     history.hidden = !modeOn;
-    if (!modeOn) {
-      colours.close();
-      comment.close();
-    }
-    formatGroup.hidden = !canFormat;
-    for (const el of keyedEls) el.hidden = !(el.dataset.viewerKey ?? '').split(' ').some(takes);
-    listsGroup.hidden = !(canFormat && (takes('list') || gestures.includes('shiftIndent')));
-    for (const b of indentBtns) b.hidden = !gestures.includes('shiftIndent');
-    insertsGroup.hidden = !(canEdit && inserts.length);
-    for (const b of insertBtns) b.hidden = !inserts.includes(b.dataset.viewerInsert ?? '');
-    drawGroup.hidden = !(canEdit && gestures.includes('setTool'));
-    drawGroup.dataset.viewerIn = sheet ? 'draw' : 'insert';
-    for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === drawing));
-    colours.setSheet(sheet);
-    for (const b of alignBtns) b.hidden = sheet && b.dataset.viewerAlign === 'justify';
-    // In a text, the rows and columns are those of the table the caret is in.
-    structureGroup.hidden = !(canEdit && (sheet ? gestures.includes('insertRows') : inTable));
-    for (const b of structureBtns) {
-      if (b.dataset.viewerStructureCall === 'removeTable') b.hidden = sheet;
-    }
-    slidesGroup.hidden = !(canEdit && (slideLayouts.length > 0 || textBoxes));
-    for (const el of slideOnly) el.hidden = slideLayouts.length === 0;
-    paintSheetTabs();
-    for (const el of markGroups) el.hidden = !canMark;
-    parts.paint();
     for (const b of undoBtns) b.disabled = !canUndo;
     for (const b of redoBtns) b.disabled = !canRedo;
-    for (const b of toolBtns) {
-      b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armedTool));
-    }
-    // a closed group shows that its pen or marker is on
-    const armed = [...drawBtns, ...toolBtns].find((b) => b.getAttribute('aria-pressed') === 'true');
-    const armedIn = armed?.closest<HTMLElement>('[data-viewer-in]')?.dataset.viewerIn;
-    for (const b of groupBtns) {
-      if (armedIn && b.dataset.viewerGroup === armedIn) b.setAttribute('aria-pressed', 'true');
-      else b.removeAttribute('aria-pressed');
-    }
-    signToast.hidden = armedTool !== 'stamp';
-    layoutStrip();
+    paintSheetTabs();
+    parts.paint();
+    // Last, as it lays out what the others show in it.
+    strip.paint(modeOn);
   }
 
-  /* What to do with the frame below while the pen is down. */
-  function editHint() {
-    return canMark
-      ? 'Select text, then a tool, to mark it once. A pressed tool marks every selection; Draw draws on the page, and a tap places your signature.'
-      : sheet
-        ? canFormat
-          ? 'Type a value or a formula such as =SUM(B2:B4) into a cell. Drag over cells, or click a header, to format them or to add and remove rows and columns.'
-          : 'Type into a cell; Enter keeps the value, Escape drops it. Click a header to add and remove rows and columns. A csv has no styles.'
-        : slideLayouts.length
-          ? 'Click into an outlined text box to type. The slide buttons act on the slide the caret is in, or else the one at the top.'
-          : textBoxes
-            ? 'Click into an outlined text box to type, or add one to the page.'
-            : canFormat
-              ? takes('underline')
-                ? 'Type into the document. Select some text for the buttons, or use the keyboard shortcuts for bold, italic and underline. "- " or "1. " starts a list.'
-                : 'Type into the document. Select some text for the buttons, or use the keyboard shortcuts for bold and italic. "- " or "1. " starts a list. A block this editor cannot write back whole stays as it is.'
-              : 'Type into the file. It is plain text, so it saves as UTF-8 with no styles.';
+  /* The button of the edit mode. */
+  function paintPen() {
+    penBtn.hidden = !(canEdit || canMark);
+    penEdit.hidden = canMark;
+    penMark.hidden = !canMark;
+    const mark = canArrange ? 'Mark up this PDF, or change its pages' : 'Mark up this PDF';
+    const label = modeOn ? 'Done' : canMark ? mark : 'Edit this document';
+    // what to do with the page, where the strip has no room to say it
+    penBtn.title = modeOn ? `${label}. ${editHint(offers)}` : label;
+    penBtn.setAttribute('aria-label', label);
+    penBtn.setAttribute('aria-pressed', String(modeOn));
+    penIcon.classList.toggle('sm:hidden', modeOn);
+    penDone.hidden = !modeOn;
+    for (const c of ['sm:px-3', 'bg-primary', 'text-on-primary', 'border-transparent']) penBtn.classList.toggle(c, modeOn);
+    for (const c of ['border-outline', 'hover:bg-surface']) penBtn.classList.toggle(c, !modeOn);
   }
 
-  /** Whether the selection can be given this property. */
-  function takes(key: string) {
-    return formatKeys.includes(key);
-  }
-
-  /*
-    The strip in one row, every group opened out, where it fits. Where it does
-    not, groups close into their buttons, one at a time, until it does. A group
-    button swaps the row for that group's tools and a way back.
-  */
-  const COLLAPSE = ['draw', 'insert', 'list', 'slide', 'table', 'lines', 'text'];
-  let openGroup: string | null = null;
-
-  function layoutStrip() {
-    if (strip.hidden) return;
-    const groups = new Set<string>();
-    for (const el of groupedEls) if (!el.closest('[hidden]')) groups.add(el.dataset.viewerIn ?? '');
-
-    const closed = new Set<string>();
-    const apply = (open: string | null) => {
-      const shown = (group: string) => (open === null ? !closed.has(group) : group === open);
-      for (const el of groupedEls) el.style.display = shown(el.dataset.viewerIn ?? '') ? '' : 'none';
-      for (const el of wideEls) {
-        const group = el.dataset.viewerWide ?? '';
-        el.style.display = open === null && groups.has(group) && !closed.has(group) ? '' : 'none';
-      }
-      for (const b of groupBtns) b.hidden = !(open === null && closed.has(b.dataset.viewerGroup ?? ''));
-      backBtn.hidden = open === null;
-    };
-    apply(null);
-    for (const group of COLLAPSE) {
-      if (tools.scrollWidth <= tools.clientWidth + 1) break;
-      if (!groups.has(group)) continue;
-      closed.add(group);
-      apply(null);
-    }
-    if (openGroup !== null && !closed.has(openGroup)) openGroup = null;
-    if (openGroup !== null) apply(openGroup);
-  }
-
-  function openStripGroup(group: string | null, fromKeyboard: boolean) {
-    const from = openGroup;
-    openGroup = group;
-    layoutStrip();
-    if (fromKeyboard) {
-      (group === null
-        ? [...groupBtns].find((b) => b.dataset.viewerGroup === from)
-        : backBtn
-      )?.focus();
-    }
-  }
-
-  /* The layouts of the open presentation, in the order `insertSlide` counts
-     them. The one picked stays picked while the document is open; a new one
-     starts on Title and Content, where it has one. */
-  function paintLayouts() {
-    const picked = layoutSelect.value;
-    layoutSelect.replaceChildren(
-      ...slideLayouts.map((name, i) => {
-        const option = document.createElement('option');
-        option.value = String(i);
-        option.textContent = name;
-        return option;
-      }),
-    );
-    const fallback = Math.max(0, slideLayouts.indexOf('Title and Content'));
-    layoutSelect.value = picked && Number(picked) < slideLayouts.length ? picked : String(fallback);
-  }
+  /** The page adds, removes and moves sheets: a workbook, no csv. */
+  const takesSheets = () => offers.calls.includes('insertSheet');
 
   function paintSheetTabs() {
-    const changeable = canEdit && sheetEdits && modeOn;
-    sheetTabs.paint(sheet ? { names: sheetNames, current: pageIndex, changeable } : null);
+    const changeable = takesSheets() && modeOn;
+    sheetTabs.paint(offers.sheet ? { names: sheetNames, current: pageIndex, changeable } : null);
   }
 
   /* A cell still open is taken first: its editor would stay over the other sheet. */
@@ -804,129 +583,19 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     call('setPage', index);
   }
 
-  function paintSelection(style: Record<string, unknown>) {
-    const pressed: Record<string, boolean> = {
-      superscript: style.position === 'super',
-      subscript: style.position === 'sub',
-      orderedList: style.list === 'ordered',
-      unorderedList: style.list === 'unordered',
-    };
-    for (const b of styleBtns) {
-      const name = b.dataset.viewerStyle ?? '';
-      b.setAttribute('aria-pressed', String(pressed[name] ?? style[name] === true));
-    }
-    paintFont(typeof style.font === 'string' ? style.font : '');
-    paintList(style);
-    colours.showSelection(style);
-    for (const b of alignBtns) b.setAttribute('aria-pressed', String(style.align === b.dataset.viewerAlign));
-    const size = typeof style.size === 'string' ? style.size : '';
-    sizeSelect.value = [...sizeSelect.options].some((o) => o.value === size) ? size : '';
-    selectedSize = parseFloat(size) || null;
-    paintSizeSteps();
-  }
-
-  /* The select has the families most computers have, and the one the
-     selection is in. */
-  function paintFont(font: string) {
-    fontSelect.querySelector('[data-own]')?.remove();
-    if (font && ![...fontSelect.options].some((o) => o.value === font)) {
-      const option = new Option(font, font);
-      option.dataset.own = '';
-      fontSelect.add(option, 1);
-    }
-    fontSelect.value = font;
-  }
-
-  const LABELS: Record<string, { label: object; name: string }[]> = JSON.parse(labelSelect.dataset.labels ?? '{}');
-
-  /* A slide's list counts through, so it takes no start of its own. */
-  function paintList(style: Record<string, unknown>) {
-    const kind = typeof style.list === 'string' ? style.list : null;
-    if (kind !== list || !labelSelect.options.length) {
-      labelSelect.replaceChildren(
-        new Option('–', ''),
-        ...(LABELS[kind ?? ''] ?? []).map(({ label, name }) => new Option(name, JSON.stringify(label))),
-      );
-    }
-    list = kind;
-    const label = style.listLabel ? JSON.stringify(style.listLabel) : '';
-    labelSelect.value = [...labelSelect.options].some((o) => o.value === label) ? label : '';
-    labelSelect.disabled = list === null;
-    restartBtn.disabled = !('listStart' in style) || slideLayouts.length > 0;
-    restartBtn.setAttribute('aria-pressed', String(typeof style.listStart === 'number'));
-  }
-
-  /* A step is there while the selection has one size and a next one that way. */
-  function paintSizeSteps() {
-    for (const b of sizeStepBtns) b.disabled = nextSize(Number(b.dataset.viewerSizeStep)) === undefined;
-  }
-
-  /** The size the selection has, in points; none where its runs differ. */
-  let selectedSize: number | null = null;
-
-  /** The next of the select's sizes above or below the selection's. */
-  function nextSize(step: number) {
-    const current = selectedSize;
-    if (current === null) return undefined;
-    const sizes = [...sizeSelect.options].map((o) => parseFloat(o.value)).filter((n) => n > 0);
-    return step > 0 ? sizes.find((n) => n > current) : sizes.findLast((n) => n < current);
-  }
-
-  function stepSize(step: number) {
-    const next = nextSize(step);
-    if (next) format({ size: `${next}pt` });
-  }
-
   function setMode(on: boolean) {
     showAlert(null);
     if (canMark) {
       modeOn = on;
-      if (!on) disarmMark();
+      if (!on) strip.disarmMarks();
       paintChrome();
     } else if (canEdit) {
       call(on ? 'editing.enable' : 'editing.disable');
       // A sheet computes its formula cells in the page. The module loads now,
       // so that the first edit does not wait for it.
-      if (on && sheet) call('editing.loadFormulas');
+      if (on && offers.sheet) call('editing.loadFormulas');
     }
     if (on && inFront()) frame.focus();
-  }
-
-  /*
-    A tool button does one of three things, and only the page can tell which,
-    because only the page can see the selection. The annotator's `press`
-    decides: with text selected, the tool marks that selection once, and then
-    no tool stays armed. Without a selection, a press arms the tool, and a
-    second press disarms it. An armed tool marks every selection as it is
-    made.
-  */
-  function pressMark(tool: string) {
-    if (tool !== 'stamp') call('annotation.press', tool, markStyle(tool));
-    else if (armedTool === 'stamp') disarmMark();
-    else if (signature.strokes()) armSignature();
-    else signature.open();
-  }
-
-  /* As the document editor's highlight colour does: it marks a selection once,
-     and it recolours the tool if the tool is armed. Otherwise only the input
-     keeps the colour. */
-  function recolourMark(tool: string) {
-    call('annotation.recolor', tool, markStyle(tool));
-  }
-
-  const markStyle = (tool: string) => ({ color: rgbOf(colours.colourOf(`mark:${tool}`)), width: INK_WIDTH });
-
-  /* A signature goes where the next tap is and never onto a selection, so it is
-     armed without `press`. */
-  function armSignature() {
-    call('annotation.setStamp', { strokes: signature.strokes() });
-    call('annotation.setColor', rgbOf(SIGNATURE_INK.color));
-    call('annotation.setWidth', SIGNATURE_INK.width);
-    call('annotation.setTool', 'stamp');
-  }
-
-  function disarmMark() {
-    call('annotation.setTool', null);
   }
 
   /*
@@ -960,23 +629,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!on && document.fullscreenElement === frameHost) void document.exitFullscreen().catch(() => {});
   }
 
-  async function insertPicture(file: File) {
-    const stays = frame.watch();
-    try {
-      const image = await pictureOf(file);
-      if (!stays()) return;
-      call('editing.insertImage', image);
-      if (inFront()) frame.focus();
-    } catch (e) {
-      showAlert(
-        e instanceof RangeError
-          ? `${file.name} is larger than 10 MB, so it cannot go into the document.`
-          : `${file.name} is not a picture the app can read.`,
-        'warn',
-      );
-    }
-  }
-
   /* One save or print after the other: each starts with what the engine has. */
   let last: Promise<unknown> = Promise.resolve();
   function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
@@ -988,7 +640,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* The bytes of the document with every change of the page. */
   async function collect() {
     if (!currentDoc) throw new Error('No document is open.');
-    return canMark ? changes.collectMarks(currentDoc) : changes.collectEdits(currentDoc, sheet, savePassword);
+    return canMark ? changes.collectMarks(currentDoc) : changes.collectEdits(currentDoc, offers.sheet, savePassword);
   }
 
   /*
@@ -1286,40 +938,21 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     changes = newChanges();
     modeOn = false;
     canEdit = false;
-    canFormat = false;
     canMark = false;
-    sheet = false;
     editOnReady = false;
     canUndo = false;
     canRedo = false;
-    armedTool = null;
-    signToast.hidden = true;
     search.offer(false);
-    openGroup = null;
-    selectedSize = null;
-    paintSizeSteps();
-    formatKeys = [];
-    gestures = [];
-    drawing = null;
-    inserts = [];
-    inTable = false;
+    offers = NO_OFFERS;
+    strip.reset();
     canArrange = false;
     canPresent = false;
     isDrawing = false;
     paintPresenting(false);
     textScale.show(null);
     textScale.close();
-    comment.close();
-    signature.close();
-    paintFont('');
-    paintList({});
-    slideLayouts = [];
-    textBoxes = false;
     positionOnReady = null;
-    layoutSelect.replaceChildren();
-    colours.close();
     spreadsheet = false;
-    sheetEdits = false;
     sheetNames = [];
     pageIndex = 0;
     opened = null;
@@ -1356,8 +989,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     sheetNames = spreadsheet ? views.filter((_, i) => i !== whole).map((v) => v.name) : [];
     editOnReady = modeOn || editOnReady;
     modeOn = false;
-    drawing = null;
-    inTable = false;
+    strip.showInTable(false);
     canUndo = false;
     canRedo = false;
     showStale(0);
@@ -1396,7 +1028,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* What lies over the document, but for the overview. */
   function closePopups() {
-    colours.close();
+    strip.closePopups();
     textScale.close();
     sheetTabs.closeMenu();
   }
@@ -1404,8 +1036,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Escape closes one thing at a time, and then leaves the edit mode. */
   function closeTopmost() {
     if (sheetTabs.isMenuOpen()) sheetTabs.closeMenu();
-    else if (colours.isOpen()) colours.close();
-    else if (comment.isOpen()) comment.close();
+    else if (strip.closeTopmost()) return;
     else if (search.isOpen()) search.close();
     else if (textScale.isOpen()) textScale.close();
     else if (modeOn) setMode(false);
@@ -1415,34 +1046,33 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     The document is there and says what it offers. The engine answered for the
     format and the document; the page answers for the markup it was given.
   */
-  async function onReady(offers: any) {
+  async function onReady(page: any) {
     const stays = frame.watch();
-    const calls: string[] = offers?.editing?.editable === true ? offers.editing.gestures : [];
+    canEdit = canEdit && page?.editing?.editable === true;
+    const calls: string[] = canEdit ? page.editing.gestures : [];
     const [zoom, shown, scale, layouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
       spreadsheet ? ask('getPage').catch(() => 0) : 0,
-      offers?.textScale ? ask('getTextScale').catch(() => null) : null,
+      page?.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
     if (!stays()) return;
 
-    canEdit = canEdit && offers?.editing?.editable === true;
-    gestures = calls;
-    sheet = offers?.sheets === true;
-    canFormat = canEdit && gestures.includes('format');
-    formatKeys = canFormat ? offers.editing.formats : [];
-    inserts = Object.keys(INSERTS).filter((what) => gestures.includes(INSERTS[what]));
-    // A csv is one sheet and stays one.
-    sheetEdits = gestures.includes('insertSheet');
-    textBoxes = gestures.includes('insertTextBox');
+    canMark = canMark && page?.annotation === true;
+    offers = {
+      calls,
+      formats: calls.includes('format') ? page.editing.formats : [],
+      sheet: page?.sheets === true,
+      slideLayouts: Array.isArray(layouts) ? layouts.map(String) : [],
+      drawing: isDrawing,
+      marks: canMark,
+    };
+    strip.offer(offers);
     pageIndex = Number(shown) || 0;
-    slideLayouts = Array.isArray(layouts) ? layouts.map(String) : [];
-    paintLayouts();
-    canMark = canMark && offers?.annotation === true;
     canArrange = canArrange && canMark;
-    canPresent = canPresent && offers?.presentation === true;
+    canPresent = canPresent && page?.presentation === true;
     textScale.show(typeof scale === 'number' ? scale : null);
-    search.offer(offers?.search === true);
+    search.offer(page?.search === true);
     paintZoom(Number(zoom) || 1);
     zoomBar.hidden = false;
     paintChrome();
@@ -1480,8 +1110,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         break;
       case 'editModeChange':
         modeOn = detail?.editing === true;
-        // The page puts the pen away with the mode.
-        if (!modeOn) drawing = null;
         if (detail?.reason) showAlert(REFUSALS[detail.reason] ?? detail.message, 'warn');
         paintChrome();
         break;
@@ -1490,7 +1118,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         canUndo = detail?.canUndo === true;
         canRedo = detail?.canRedo === true;
         // An undo can bring back a sheet, or take one.
-        if (sheetEdits) ask('editing.sheetNames').then(takeSheetNames, () => {});
+        if (takesSheets()) ask('editing.sheetNames').then(takeSheetNames, () => {});
         if (partKind === 'slide') parts.refreshSoon();
         keepSoon();
         paintChrome();
@@ -1514,14 +1142,13 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         textScale.show(Number(detail) || 1);
         break;
       case 'annotationToolChange':
-        armedTool = typeof detail?.tool === 'string' ? detail.tool : null;
-        paintChrome();
+        strip.showArmed(typeof detail?.tool === 'string' ? detail.tool : null);
         break;
       case 'cellsStale':
         onStale(Array.isArray(detail?.cells) ? detail.cells.length : 0);
         break;
       case 'selectionChange':
-        paintSelection(detail ?? {});
+        strip.showSelection(detail ?? {});
         break;
       case 'searchChange':
         search.paintHits(detail ?? {});
@@ -2103,89 +1730,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   printBtn.addEventListener('click', () => void print());
 
   // The selection is in the frame, so the frame keeps the focus.
-  keepFocus(
-    ...styleBtns,
-    ...sizeStepBtns,
-    ...groupBtns,
-    backBtn,
-    ...alignBtns,
-    ...structureBtns,
-    ...slideBtns,
-    ...drawBtns,
-    ...toolBtns,
-    ...indentBtns,
-    restartBtn,
-    ...insertBtns,
-    ...undoBtns,
-    ...redoBtns,
-  );
-  for (const b of styleBtns) b.addEventListener('click', () => call('editing.toggle', b.dataset.viewerStyle));
-  fontSelect.addEventListener('change', () => {
-    if (fontSelect.value) format({ font: fontSelect.value });
-  });
-  // An item of a list moves by a level, any other paragraph by half an inch.
-  for (const b of indentBtns) {
-    b.addEventListener('click', () => call('editing.shiftIndent', Number(b.dataset.viewerIndent) < 0));
-  }
+  keepFocus(...undoBtns, ...redoBtns);
 
-  /* The pen stays on until it is pressed again. The page does not say which
-     tool is armed, so it is asked after each press. */
-  async function arm(tool: 'pen' | 'eraser' | null) {
-    if (tool === 'pen') call('editing.setPen', { color: colours.colourOf('pen'), width: `${INK_WIDTH}pt` });
-    call('editing.setTool', tool);
-    drawing = await ask('editing.getTool').catch(() => null);
-    paintChrome();
-  }
-  for (const b of drawBtns) {
-    const tool = b.dataset.viewerDraw as 'pen' | 'eraser';
-    b.addEventListener('click', () => inTurn(() => arm(drawing === tool ? null : tool)));
-  }
-  labelSelect.addEventListener('change', () => {
-    if (labelSelect.value) format({ listLabel: JSON.parse(labelSelect.value) });
-  });
-  // A second press lets the item count on from the list before it.
-  restartBtn.addEventListener('click', () => {
-    const on = restartBtn.getAttribute('aria-pressed') === 'true';
-    format({ listStart: on ? null : 1 });
-  });
-
-  /* Runs `insert` if the text has a caret to put something at. If not, the pen
-     goes down, as it takes the caret away, and a message asks for one. A slide
-     and a drawing take a picture without a caret. */
-  async function atTheCaret(insert: () => void, what?: string) {
-    const free = gestures.includes('insertSlide') || (isDrawing && what === 'picture');
-    if (!free && !(await frame.hasCaret())) {
-      if (drawing) await arm(null);
-      showAlert('Put the cursor in the text first.', 'warn');
-      return;
-    }
-    insert();
-  }
-
-  for (const b of insertBtns) {
-    b.addEventListener('click', () => {
-      const what = b.dataset.viewerInsert;
-      if (what === 'comment' && comment.isOpen()) return comment.close();
-      inTurn(() =>
-        atTheCaret(() => {
-          if (what === 'picture') imageInput.click();
-          else if (what === 'comment') comment.open();
-          else call('editing.insertTable', { rows: 3, columns: 3 });
-        }, what),
-      );
-    });
-  }
-  imageInput.addEventListener('change', () => {
-    const file = imageInput.files?.[0];
-    imageInput.value = '';
-    if (file) void insertPicture(file);
-  });
   /** Whether the pages, slides or sheets can be changed now. */
   function canChangeParts() {
     if (!modeOn) return false;
     if (partKind === 'page') return canMark && canArrange;
-    if (partKind === 'slide') return canEdit && slideLayouts.length > 0;
-    return partKind === 'sheet' && canEdit && sheetEdits;
+    if (partKind === 'slide') return offers.slideLayouts.length > 0;
+    return partKind === 'sheet' && takesSheets();
   }
 
   /* The file in a second decode, with the changes so far where `edited`. */
@@ -2213,56 +1765,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!document.fullscreenElement && presenting) present(false);
   }, { signal });
 
-  for (const b of alignBtns) {
-    b.addEventListener('click', () => {
-      const off = sheet && b.getAttribute('aria-pressed') === 'true';
-      format({ align: off ? null : b.dataset.viewerAlign });
-    });
-  }
-  for (const b of structureBtns) {
-    b.addEventListener('click', () => {
-      const edit = b.dataset.viewerStructureCall ?? '';
-      const where = b.dataset.viewerStructureWhere;
-      if (!sheet) call(`editing.${TABLE_EDITS[edit]}`, { after: where === 'below' || where === 'right' });
-      else if (where) call(`editing.${edit}`, where);
-      else call(`editing.${edit}`);
-    });
-  }
-
-  /** The layout picked for a new slide. */
-  function slideLayout() {
-    return Number(layoutSelect.value) || 0;
-  }
-
-  /* The page takes the slide the caret is in, or else the one shown. */
-  async function moveSlide(by: number) {
-    const [at, count] = await Promise.all([ask('editing.currentSlide'), ask('getPageCount')]);
-    // Past either end is no move, and no refusal either.
-    if (at !== null && at + by >= 0 && at + by < count) call('editing.moveSlide', { by });
-  }
-  for (const b of slideBtns) {
-    b.addEventListener('click', () => {
-      const edit = b.dataset.viewerSlideCall;
-      if (edit === 'moveSlide') inTurn(() => moveSlide(Number(b.dataset.viewerSlideStep) || 0));
-      else if (edit === 'insertSlide') call('editing.insertSlide', { layout: slideLayout() });
-      else call(`editing.${edit}`, {});
-    });
-  }
-
   async function moveSheet(step: number) {
     const to = (await ask('getPage')) + step;
     if (to >= 0 && to < sheetNames.length) call('editing.moveSheet', { index: to });
   }
-  sizeSelect.addEventListener('change', () => {
-    if (sizeSelect.value) format({ size: sizeSelect.value });
-  });
-  for (const b of sizeStepBtns) b.addEventListener('click', () => stepSize(Number(b.dataset.viewerSizeStep)));
-  for (const b of groupBtns) {
-    b.addEventListener('click', (e) => openStripGroup(b.dataset.viewerGroup ?? null, e.detail === 0));
-  }
-  backBtn.addEventListener('click', (e) => openStripGroup(null, e.detail === 0));
-  new ResizeObserver(() => layoutStrip()).observe(tools);
-  for (const b of toolBtns) b.addEventListener('click', () => pressMark(b.dataset.viewerTool ?? 'highlight'));
 
   for (const b of undoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.undo' : 'editing.undo'));
   for (const b of redoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.redo' : 'editing.redo'));
@@ -2370,7 +1876,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     },
     /** The document goes out of sight, and with it what lies over the window. */
     hide() {
-      signature.close();
       if (presenting) {
         present(false);
         paintPresenting(false);
