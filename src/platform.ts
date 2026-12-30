@@ -25,23 +25,25 @@ export async function writeFile(path: string, bytes: Uint8Array): Promise<void> 
 export interface Checkpoint {
   id: string;
   name: string;
-  /** The mime type of the document. Older ones do not say it. */
+  /** The mime type of the document. Older ones do not say it. This name and
+      `origin` are as they are on the disk. */
   kind?: string;
   /** Where the original is; null for a document that has no file. */
   path: string | null;
-  /** The original as it was opened. */
-  origin: Origin | null;
+  /** The original as it was read. */
+  origin: FileStamp | null;
   position: ReadingPosition | null;
   time: number;
 }
 
-export interface Origin {
+/** What tells whether a file changed. */
+export interface FileStamp {
   size: number;
   modified: number;
 }
 
-export function fileOrigin(path: string) {
-  return invoke<Origin | null>('file_origin', { path });
+export function fileStamp(path: string) {
+  return invoke<FileStamp | null>('file_stamp', { path });
 }
 
 /** Stores one. The one before stays until this one is complete. */

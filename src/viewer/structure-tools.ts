@@ -33,8 +33,8 @@ export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: D
 
   /* In a text, the rows and columns are those of the table the caret is in. */
   function paintCells() {
-    const { calls, sheet } = offers;
-    cellGroup.hidden = !(sheet ? calls.includes('insertRows') : inTable && calls.length > 0);
+    const { calls, isSheet } = offers;
+    cellGroup.hidden = !(isSheet ? calls.includes('insertRows') : inTable && calls.length > 0);
   }
 
   /* The layouts of the open presentation, in the order `insertSlide` counts
@@ -48,7 +48,7 @@ export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: D
   }
 
   function editCells(edit: CellEdit, where: string | undefined) {
-    if (!offers.sheet || edit === 'removeTable') {
+    if (!offers.isSheet || edit === 'removeTable') {
       call(`editing.${TABLE_EDITS[edit]}`, { after: where === 'below' || where === 'right' });
     } else if (edit === 'insertRows') {
       call('editing.insertRows', where as 'above' | 'below');
@@ -85,8 +85,8 @@ export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: D
   return {
     offer(next: EditOffers) {
       offers = next;
-      const { calls, sheet, slideLayouts } = offers;
-      for (const b of cellBtns) if (b.dataset.viewerStructureCall === 'removeTable') b.hidden = sheet;
+      const { calls, isSheet, slideLayouts } = offers;
+      for (const b of cellBtns) if (b.dataset.viewerStructureCall === 'removeTable') b.hidden = isSheet;
       paintCells();
       slideGroup.hidden = !(slideLayouts.length > 0 || calls.includes('insertTextBox'));
       for (const el of slideOnly) el.hidden = slideLayouts.length === 0;

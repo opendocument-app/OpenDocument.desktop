@@ -8,10 +8,10 @@ import type { Moved } from '../platform';
 import type { Say } from './alert';
 import type { DocumentFrame } from './document-frame';
 import type { Rights } from './open-document';
-import { sameOrigin, type Session } from './session';
+import { sameStamp, type Session } from './session';
 
 export interface LeavingHost {
-  files: Pick<typeof import('../platform'), 'askToSave' | 'fileOrigin'>;
+  files: Pick<typeof import('../platform'), 'askToSave' | 'fileStamp'>;
   frame: DocumentFrame;
   session(): Session | null;
   page(): { editing: boolean; rights: Rights };
@@ -101,13 +101,13 @@ export function createLeaving(root: HTMLElement, host: LeavingHost) {
   }
 
   async function pack(mine: Session): Promise<Moved> {
-    const { name, path, bytes, origin } = mine.source();
+    const { name, path, bytes, stamp } = mine.source();
     const position = await mine.position();
     const open = takesEdits() && (await mine.changes.pageHasEdits());
     if (mine.changes.dirty() || open) return { name, kept: await host.keepForMove() };
     // The other window reads the file, so it has to be the one shown here.
-    const now = path && (await files.fileOrigin(path).catch(() => null));
-    if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
+    const now = path && (await files.fileStamp(path).catch(() => null));
+    if (path && now && (!stamp || sameStamp(stamp, now))) return { name, path, position };
     if (!path && !bytes) return { name };
     if (path) throw new Error('Its file is gone or has changed. Save a copy first.');
     throw new Error('It has no file of its own.');

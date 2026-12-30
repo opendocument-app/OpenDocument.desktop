@@ -42,7 +42,7 @@ import type { PageCapabilities, PageEvent, ReadingPosition } from './page';
 import { createParts } from './parts';
 import { createSaving } from './saving';
 import { createSearch } from './search';
-import { createSession, sameOrigin, type Rendered, type Session, type Source } from './session';
+import { createSession, sameStamp, type Rendered, type Session, type Source } from './session';
 import { createSheetTabs } from './sheet-tabs';
 import { createTextScale, keptTextScale } from './text-scale';
 
@@ -259,7 +259,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
 
   const parts = createParts(root, signal, {
     document: () => ({
-      kind: session?.opened.parts ?? null,
+      partKind: session?.opened.partKind ?? null,
       editing: state.editing,
       changeable: canChangeParts(),
       arrangeable: state.rights.arrange,
@@ -469,7 +469,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
 
   function paintSheetTabs() {
     const { offers, sheets, index, editing } = state;
-    sheetTabs.paint(offers.sheet ? { names: sheets, current: index, changeable: editing && takesSheets() } : null);
+    sheetTabs.paint(offers.isSheet ? { names: sheets, current: index, changeable: editing && takesSheets() } : null);
   }
 
   /* A cell still open is taken first: its editor would stay over the other sheet. */
@@ -488,7 +488,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       call(on ? 'editing.enable' : 'editing.disable');
       // A sheet computes its formula cells in the page. The module loads now,
       // so that the first edit does not wait for it.
-      if (on && state.offers.sheet) call('editing.loadFormulas');
+      if (on && state.offers.isSheet) call('editing.loadFormulas');
     }
     if (on && inFront()) frame.focus();
   }
@@ -526,7 +526,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
 
   /* The bytes of the document with every change of the page. */
   function collect(from: Session) {
-    return from.collect(state.rights.mark, state.offers.sheet);
+    return from.collect(state.rights.mark, state.offers.isSheet);
   }
 
   async function snapshot() {
@@ -661,7 +661,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     const calls = editing?.gestures ?? [];
     const [zoom, shown, scale, slideLayouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
-      session?.opened.parts === 'sheet' ? ask('getPage').catch(() => 0) : 0,
+      session?.opened.partKind === 'sheet' ? ask('getPage').catch(() => 0) : 0,
       page.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
@@ -677,9 +677,9 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     state.offers = {
       calls,
       formats: calls.includes('format') ? editing!.formats : [],
-      sheet: page.sheets,
+      isSheet: page.sheets,
       slideLayouts,
-      drawing: session?.opened.drawing === true,
+      isDrawing: session?.opened.isDrawing === true,
       marks: mark,
     };
     state.index = shown ?? 0;
@@ -706,7 +706,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     state.sheets = names;
     showSheetCut();
     paintChrome();
-    if (session?.opened.parts === 'sheet') void parts.refresh();
+    if (session?.opened.partKind === 'sheet') void parts.refresh();
   }
 
   /* The page owns the wording; the window decides what a reader sees. */
@@ -729,7 +729,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         state.canRedo = detail.canRedo;
         // An undo can bring back a sheet, or take one.
         if (takesSheets()) ask('editing.sheetNames').then(takeSheetNames, () => {});
-        if (session?.opened.parts === 'slide') parts.refreshSoon();
+        if (session?.opened.partKind === 'slide') parts.refreshSoon();
         keptChanges.update();
         paintChrome();
         break;
@@ -943,10 +943,10 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     opening = new AbortController();
     const { signal: current } = opening;
     let bytes: Uint8Array;
-    let origin: platform.Origin | null;
+    let stamp: platform.FileStamp | null;
     try {
       // Before the bytes: a change in between shows as one.
-      origin = await platform.fileOrigin(path);
+      stamp = await platform.fileStamp(path);
       bytes = await platform.readFile(path);
     } catch (e) {
       forgetRecent(path);
@@ -954,7 +954,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       return failed(`${name} could not be read`, errorText(e));
     }
     if (current.aborted) return;
-    await open({ bytes, name, path, origin }, { position });
+    await open({ bytes, name, path, stamp }, { position });
   }
 
   async function openBlank(name: string): Promise<void> {
@@ -969,11 +969,11 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     const mine = session;
     const from = mine?.source();
     if (busy || leaving.isMoving() || !mine || !from?.path) return;
-    const now = await platform.fileOrigin(from.path);
-    if (!now || !from.origin || sameOrigin(from.origin, now)) return;
+    const now = await platform.fileStamp(from.path);
+    if (!now || !from.stamp || sameStamp(from.stamp, now)) return;
     const bytes = await platform.readFile(from.path).catch(() => null);
     if (!bytes || session !== mine || mine.source() !== from || busy) return;
-    if (!(await reopen(mine, { ...from, bytes, origin: now })) && session === mine) saving.leaveFile(mine);
+    if (!(await reopen(mine, { ...from, bytes, stamp: now })) && session === mine) saving.leaveFile(mine);
   }
 
   /* Opens `from` in the place of the document, where the reader was. False
@@ -1020,7 +1020,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       // Of a workbook, only the sheet shown.
       const views = await printDoc.listViews();
       const view =
-        views.find((v) => v.name === (state.sheets[state.index] ?? 'document') && (opened.parts !== 'sheet' || v.name !== 'document')) ??
+        views.find((v) => v.name === (state.sheets[state.index] ?? 'document') && (opened.partKind !== 'sheet' || v.name !== 'document')) ??
         views.find((v) => v.name === 'document') ??
         views[0];
       const html = (await printDoc.render(view.index)).html;
@@ -1053,7 +1053,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   /** Whether the pages, slides or sheets can be changed now. */
   function canChangeParts() {
     if (!state.editing) return false;
-    switch (session?.opened.parts) {
+    switch (session?.opened.partKind) {
       case 'page':
         return state.rights.arrange;
       case 'slide':

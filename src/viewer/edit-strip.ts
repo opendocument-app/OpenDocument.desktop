@@ -63,7 +63,7 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
   function offer(next: EditOffers) {
     offers = next;
     for (const tools of [styles, structure, inserts, marks]) tools.offer(offers);
-    colours.setSheet(offers.sheet);
+    colours.setSheet(offers.isSheet);
   }
 
   function showSelection(style: SelectionStyle) {

@@ -43,9 +43,9 @@ export interface OpenedDocument {
   mimeType: string | undefined;
   /** Its entries open from its list. */
   archive: boolean;
-  drawing: boolean;
+  isDrawing: boolean;
   /** What the overview lists; null for a document without parts. */
-  parts: PartKind | null;
+  partKind: PartKind | null;
   rights: Rights;
 }
 
@@ -220,8 +220,8 @@ export async function openDocument(
       password,
       mimeType: info?.mimeTypes?.[0],
       archive: info?.category === engine.enums().FileCategory.archive,
-      drawing: documentType === 'drawing',
-      parts: pages ? 'page' : present ? 'slide' : isWorkbook(engine, info) ? 'sheet' : null,
+      isDrawing: documentType === 'drawing',
+      partKind: pages ? 'page' : present ? 'slide' : isWorkbook(engine, info) ? 'sheet' : null,
       rights,
     };
   } catch (e) {

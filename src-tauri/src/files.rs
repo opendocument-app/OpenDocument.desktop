@@ -44,17 +44,17 @@ pub fn write_file(window: WebviewWindow, request: Request<'_>) -> Result<(), Str
 
 /// The size and the modification time of a file, to tell if it changed.
 #[derive(serde::Serialize)]
-pub struct Origin {
+pub struct FileStamp {
     size: u64,
     modified: u64,
 }
 
 #[tauri::command(async)]
-pub fn file_origin(window: WebviewWindow, path: String) -> Option<Origin> {
+pub fn file_stamp(window: WebviewWindow, path: String) -> Option<FileStamp> {
     refuse_print_window(&window).ok()?;
     let meta = fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(Origin {
+    Some(FileStamp {
         size: meta.len(),
         modified: modified.as_millis() as u64,
     })

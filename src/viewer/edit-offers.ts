@@ -12,11 +12,11 @@ export interface EditOffers {
   /** The keys that `odr.editing.format` takes. */
   formats: FormatKey[];
   /** The document has cells: a sheet of a workbook, or a csv. */
-  sheet: boolean;
+  isSheet: boolean;
   /** The layouts a new slide starts from; a presentation has some. */
   slideLayouts: string[];
   /** A drawing takes a picture without a caret. */
-  drawing: boolean;
+  isDrawing: boolean;
   /** A pdf takes marks. */
   marks: boolean;
 }
@@ -24,19 +24,19 @@ export interface EditOffers {
 export const NO_OFFERS: EditOffers = {
   calls: [],
   formats: [],
-  sheet: false,
+  isSheet: false,
   slideLayouts: [],
-  drawing: false,
+  isDrawing: false,
   marks: false,
 };
 
 /** What to do with the page in the edit mode. */
-export function editHint({ calls, formats, sheet, slideLayouts, marks }: EditOffers) {
+export function editHint({ calls, formats, isSheet, slideLayouts, marks }: EditOffers) {
   const styles = calls.includes('format');
   if (marks) {
     return 'Select text, then a tool, to mark it once. A pressed tool marks every selection; Draw draws on the page, and a tap places your signature.';
   }
-  if (sheet) {
+  if (isSheet) {
     return styles
       ? 'Type a value or a formula such as =SUM(B2:B4) into a cell. Drag over cells, or click a header, to format them or to add and remove rows and columns.'
       : 'Type into a cell; Enter keeps the value, Escape drops it. Click a header to add and remove rows and columns. A csv has no styles.';

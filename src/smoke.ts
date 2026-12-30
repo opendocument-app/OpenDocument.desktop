@@ -63,10 +63,10 @@ async function tryEntry(archive: string) {
 
 /* Saves over the file, and reads it back. */
 async function trySave(shell: Shell, engine: WasmBackend, { path, password }: Smoke) {
-  const before = await platform.fileOrigin(path);
+  const before = await platform.fileStamp(path);
   shell.menu('save');
   await waitFor('the save', async () => {
-    const now = await platform.fileOrigin(path);
+    const now = await platform.fileStamp(path);
     return now !== null && now.modified !== before?.modified;
   });
   const bytes = await platform.readFile(path);

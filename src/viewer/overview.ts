@@ -49,7 +49,7 @@ interface Card {
   item: HTMLElement;
   open: HTMLButtonElement;
   more: HTMLButtonElement;
-  sheet: HTMLElement | null;
+  paper: HTMLElement | null;
   number: HTMLElement;
   frame: HTMLIFrameElement | null;
   html: string;
@@ -101,10 +101,10 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
   }
 
   /* One picture at a time, with a pause for the page between two. */
-  let drawing = false;
+  let rendering = false;
   async function draw() {
-    if (drawing) return;
-    drawing = true;
+    if (rendering) return;
+    rendering = true;
     try {
       for (;;) {
         const card = cards.find((c) => c.near && c.stale && c.part.picture !== null);
@@ -121,7 +121,7 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
         await new Promise((resolve) => setTimeout(resolve));
       }
     } finally {
-      drawing = false;
+      rendering = false;
     }
   }
 
@@ -145,18 +145,18 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
     );
     frame.srcdoc = html;
     fit(card);
-    card.sheet?.append(frame);
+    card.paper?.append(frame);
   }
 
   const sideways = (part: Part) => part.turn % 180 !== 0;
 
   function fit(card: Card) {
-    const { frame, sheet, part } = card;
-    if (!frame || !sheet) return;
+    const { frame, paper, part } = card;
+    if (!frame || !paper) return;
     const height = (PICTURE_WIDTH * part.height) / part.width;
     frame.style.width = `${PICTURE_WIDTH}px`;
     frame.style.height = `${height}px`;
-    const scale = sheet.clientWidth / (sideways(part) ? height : PICTURE_WIDTH);
+    const scale = paper.clientWidth / (sideways(part) ? height : PICTURE_WIDTH);
     frame.style.transform = `translate(-50%, -50%) rotate(${part.turn}deg) scale(${scale})`;
   }
 
@@ -165,16 +165,16 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
     const open = document.createElement('button');
     open.type = 'button';
     const number = document.createElement('span');
-    let sheet: HTMLElement | null = null;
+    let paper: HTMLElement | null = null;
     if (part.name === undefined) {
       item.className = 'group relative';
       open.className =
         'block w-full select-none rounded-lg p-1.5 text-center outline-offset-0 transition-colors hover:bg-surface aria-[current=true]:bg-surface [-webkit-touch-callout:none]';
-      sheet = document.createElement('span');
-      sheet.className =
+      paper = document.createElement('span');
+      paper.className =
         'relative block w-full overflow-hidden rounded-[3px] bg-white shadow-sm ring-1 ring-outline-variant group-has-[[aria-current=true]]:ring-2 group-has-[[aria-current=true]]:ring-primary';
       number.className = 'mt-1 block text-xs tabular-nums text-on-surface-variant';
-      open.append(sheet, number);
+      open.append(paper, number);
     } else {
       item.className = 'group relative col-span-full';
       open.className =
@@ -188,7 +188,7 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
     more.innerHTML =
       '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
     item.append(open, more);
-    const card: Card = { part, item, open, more, sheet, number, frame: null, html: '', near: false, stale: true };
+    const card: Card = { part, item, open, more, paper, number, frame: null, html: '', near: false, stale: true };
     open.addEventListener('click', () => {
       if (dropped) return;
       host.go(cards.indexOf(card));
@@ -205,15 +205,15 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
   }
 
   function paint(card: Card, i: number) {
-    const { part, open, more, sheet, number } = card;
+    const { part, open, more, paper, number } = card;
     open.setAttribute('aria-label', part.name ?? host.label(i));
     open.setAttribute('aria-current', String(i === current));
     more.setAttribute('aria-label', `${options}: ${part.name ?? host.label(i)}`);
     more.title = options;
     more.hidden = !changeable;
     number.textContent = part.name ?? (i + 1).toLocaleString(document.documentElement.lang || undefined);
-    if (sheet) {
-      sheet.style.aspectRatio = sideways(part) ? `${part.height} / ${part.width}` : `${part.width} / ${part.height}`;
+    if (paper) {
+      paper.style.aspectRatio = sideways(part) ? `${part.height} / ${part.width}` : `${part.width} / ${part.height}`;
     }
     fit(card);
   }

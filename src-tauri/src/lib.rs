@@ -475,7 +475,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             files::read_file,
             files::write_file,
-            files::file_origin,
+            files::file_stamp,
             take_arrivals,
             open_window,
             tell_open,
