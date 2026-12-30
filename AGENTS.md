@@ -19,10 +19,22 @@ src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worke
 src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
 src/viewer/viewer.ts       one document: open, render, sheets, search, zoom, edit, save, print
 src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's buttons, the menu button
-src/viewer/overview.ts     the pages, slides or sheets beside the document
+src/viewer/page.ts         what the parts of the viewer may ask of the rendered document
+src/viewer/parts.ts        what the overview lists, its pictures, the changes to the parts
+src/viewer/overview.ts     the overview itself: the list, its menu, the drag
+src/viewer/sheet-tabs.ts   the tabs of a workbook and their menu
+src/viewer/colour-tools.ts the colours of the edit strip and the palette
+src/viewer/signature.ts    the signature pad
+src/viewer/comment-form.ts the strip a comment is typed into
+src/viewer/search.ts       the search strip
+src/viewer/text-scale.ts   the size of the text for reading
+src/viewer/picture.ts      a picked picture, made ready for the engine
+src/viewer/controls.ts     finds the controls of a pane, and places popups
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
-src/platform.ts            files, dialogs, menus, recents: everything from Tauri
+src/platform.ts            files, dialogs, menus: everything from Tauri
+src/preferences.ts         what is kept in the local storage
+src/recents.ts             the files opened last
 src-tauri/src/lib.rs       window routing, print windows, smoke mode
 src-tauri/src/files.rs     reads and writes of the files of the user
 src-tauri/src/title_bar.rs what the system says about title bars, the shortcuts, the snap layouts
@@ -37,6 +49,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   `frame-bridge.js` are ports of `src/scripts/` in OpenDocument.web. A fix in one is usually a fix in
   the other. The rendered document runs in a `sandbox="allow-scripts"` frame
   with an opaque origin, so it cannot reach Tauri.
+- **A part of the viewer owns its controls and its state.** `viewer.ts` makes
+  each with `create*`, gives it a `Page` or a small host, and calls only what it
+  returns. No part knows another, and none but `viewer.ts` uses Tauri.
 - **One viewer per document, several in a window.** Each has a pane of the grid
   with its own bar, frame and state, and the start screen is a pane too. A pane
   never moves in the page, because a frame that moves loads again. Each

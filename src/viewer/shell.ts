@@ -11,6 +11,7 @@
   has open shows there.
 */
 import * as platform from '../platform';
+import { darkenDocuments } from '../preferences';
 import { icon } from './icons';
 import { toneOf } from './markup';
 import type { Moved, Viewer } from './viewer';
@@ -595,7 +596,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   }
 
   /* The menu bar. What is not here is for the document in front. */
-  void platform.setMenuCheck('darken', platform.setting('darken', true));
+  void platform.setMenuCheck('darken', darkenDocuments.get());
   void platform.onMenu((id) => {
     if (id.startsWith('new-') && id !== 'new-window') return void home.openBlank(`Untitled.${id.slice(4)}`);
     switch (id) {
@@ -621,8 +622,8 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       case 'darken': {
         // The check item toggles itself. The windows share the setting, so
         // another one can have changed it.
-        const darken = !platform.setting('darken', true);
-        platform.setSetting('darken', darken);
+        const darken = !darkenDocuments.get();
+        darkenDocuments.set(darken);
         void platform.setMenuCheck('darken', darken);
         for (const doc of docs) doc.viewer.setDarken(darken);
         return;
