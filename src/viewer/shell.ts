@@ -598,7 +598,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
 
   /* The menu bar. What is not here is for the document in front. */
   void platform.setMenuCheck('darken', darkenDocuments.get());
-  void platform.onMenu((id) => {
+  function menu(id: string) {
     if (id.startsWith('new-') && id !== 'new-window') return void home.openBlank(`Untitled.${id.slice(4)}`);
     switch (id) {
       case 'new-window':
@@ -632,7 +632,8 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       default:
         active?.viewer.menu(id);
     }
-  });
+  }
+  void platform.onMenu(menu);
 
   void platform.onDragDrop({
     enter: () => home.highlight(true),
@@ -676,23 +677,5 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   }).observe(bar);
   paint();
 
-  return {
-    openPaths,
-    /** Opens the file, then a second document, and gives what the viewers say. */
-    async smoke(path: string, saveTo: string | null, password: string | null): Promise<string> {
-      const report = await new Promise<string>((resolve, reject) => {
-        const job = (v: Viewer) => v.smoke(path, saveTo, password).then(resolve, reject);
-        open(job, platform.baseName(path), path).catch(reject);
-      });
-      const frame = docs[0].root.querySelector('iframe');
-      await home.openBlank('Untitled.odt');
-      for (let i = 0; i < 100 && !docs[1]?.root.querySelector('iframe'); ++i) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      const second = docs[1]?.root.querySelector('iframe');
-      show(docs[0]);
-      if (!second || docs[0].root.querySelector('iframe') !== frame) throw new Error('two documents do not stay open');
-      return `${report} documents=${docs.length}`;
-    },
-  };
+  return { openPaths, menu };
 }

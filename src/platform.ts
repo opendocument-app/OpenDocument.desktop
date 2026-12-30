@@ -260,8 +260,9 @@ export function openLink(href: string) {
   if (LINK_SCHEMES.test(href)) void openUrl(href);
 }
 
+/** What the smoke mode opens, or null. It saves over the file where `save`. */
 export function smokePath() {
-  return invoke<{ path: string; save_to: string | null; password: string | null } | null>('smoke_path');
+  return invoke<{ path: string; save: boolean; password: string | null } | null>('smoke_path');
 }
 
 export function smokeReport(ok: boolean, detail: string) {

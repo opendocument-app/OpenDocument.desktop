@@ -49,6 +49,7 @@ src/viewer/checkpoint.ts   makes the file of a checkpoint
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus: everything from Tauri
+src/smoke.ts               goes through the window as a user does, to check a build
 src/preferences.ts         what is kept in the local storage
 src/recents.ts             the files opened last
 src-tauri/src/lib.rs       window routing, print windows, smoke mode
@@ -120,8 +121,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 - `cargo test` in `src-tauri/` tests the file access. It needs `dist/`, so run
   `npm run build` first.
 - `node test/smoke.mjs <app binary>` opens every file in `test/documents/` in
-  the built app and saves a copy. CI runs it on all three systems. A file named
-  `*-<password>.<ext>` opens with that password.
+  the built app, goes through the window by its controls, and saves a copy. CI
+  runs it on all three systems. A file named `encrypted-<password>.<ext>` opens
+  with that password.
 
 ## Rules
 
