@@ -8,11 +8,11 @@ import { mountViewer } from './viewer/viewer';
 const root = document.getElementById('app');
 if (!root) throw new Error('no #app');
 
-const backend = new WasmBackend();
+// An engine for each document, so that a file that breaks one takes no other along.
 const shell = startShell({
   stage: root,
-  home: (pane, elsewhere) => mountViewer({ root: pane, backend, keeper: new WasmBackend(), elsewhere }),
-  mount: (root, pane) => mountViewer({ root, backend, keeper: new WasmBackend(), pane }),
+  home: (pane, elsewhere) => mountViewer({ root: pane, backend: new WasmBackend(), keeper: new WasmBackend(), elsewhere }),
+  mount: (root, pane) => mountViewer({ root, backend: new WasmBackend(), keeper: new WasmBackend(), pane }),
 });
 
 const smoke = await platform.smokePath();

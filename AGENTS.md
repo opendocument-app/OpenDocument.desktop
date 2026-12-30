@@ -36,8 +36,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   with an opaque origin, so it cannot reach Tauri.
 - **One viewer per document, several in a window.** Each has a pane of the grid
   with its own bar, frame and state, and the start screen is a pane too. A pane
-  never moves in the page, because a frame that moves loads again. The documents
-  of a window share the engine; each has its own one for checkpoints.
+  never moves in the page, because a frame that moves loads again. Each
+  has an engine of its own, so a file that breaks one takes no other along, and
+  a second one for checkpoints.
 - **A file joins the front window as a tab.** A file that is open somewhere
   shows there, and loads again if it changed on the disk. With unsaved changes
   it stays, and a save asks for another place. A tab that is dragged out goes to

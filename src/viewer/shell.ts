@@ -48,6 +48,11 @@ export interface PaneEvents {
   /** The document is on the screen, or went from it. */
   onShown(): void;
   onFailed(message?: string, detail?: string): void;
+  /** It says something while its bar does not show. */
+  onAlert(message: string): void;
+  isActive(): boolean;
+  /** Another document has the file, here or in another window. */
+  isOpen(path: string): Promise<boolean>;
   /** Ctrl+Tab in the document. */
   onNext(step: number): void;
 }
@@ -212,7 +217,27 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     button.addEventListener('lostpointercapture', end);
   }
 
+  /* New tabs under a pressed pointer would take the click, or the tab that is
+     dragged, away. So they wait until it is up. */
+  let pressed = false;
+  let waiting = false;
+  tabs.addEventListener('pointerdown', () => (pressed = true));
+  const up = () => {
+    if (!pressed) return;
+    // The click comes after it.
+    window.setTimeout(() => {
+      pressed = false;
+      if (waiting) paintTabs();
+    });
+  };
+  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, up);
+  window.addEventListener('pointermove', (e) => {
+    if (!e.buttons) up();
+  });
+
   function paintTabs() {
+    waiting = pressed;
+    if (pressed) return;
     const many = docs.length > (active ? 1 : 0);
     const wide = WIDE.matches;
     tabs.hidden = !(wide && many);
@@ -261,10 +286,17 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     // The bar of a document that still opens, or asks for its password, is not
     // there yet.
     const root = active?.root ?? homeRoot;
+    // The bar loses the focus as it moves, and the tabs as they are made again.
+    const focused = bar.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const opened = root.querySelector('[data-viewer-open]:not([hidden])') !== null;
     const at = root.querySelector(opened ? '[data-viewer-tabs]' : '[data-shell-tabs]');
     if (at && bar.parentElement !== at) at.append(bar);
     paintTabs();
+    if (focused && !bar.contains(document.activeElement)) {
+      const tab = tabs.querySelector<HTMLElement>('[aria-selected=true], [role=tab]');
+      const gone = tabs.contains(focused) || !bar.contains(focused) || focused.hidden;
+      (gone ? (tab ?? count) : focused).focus();
+    }
     paintTitle();
   }
 
@@ -273,7 +305,10 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     if (doc && !docs.includes(doc)) return;
     showList(false);
     const before = active;
-    if (before !== doc) before?.viewer.leave();
+    if (before !== doc) {
+      before?.viewer.hide();
+      before?.viewer.leave();
+    }
     if (before) before.seen = Date.now();
     if (doc) {
       doc.seen = Date.now();
@@ -525,13 +560,24 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       onFailed(message, detail) {
         // Closed while it was opening.
         if (!docs.includes(doc)) return;
+        const inUse = doc !== active ? active : null;
         remove(doc);
         if (message) {
+          if (inUse?.viewer.warn(`${message} ${detail ?? ''}`.trim())) return;
           show(null);
           home.fail(message, detail ?? '');
         }
       },
       onNext: next,
+      onAlert: (message) => {
+        active?.viewer.warn(message.includes(doc.name) ? message : `${doc.name}: ${message}`);
+      },
+      isActive: () => doc === active,
+      async isOpen(path) {
+        await told;
+        const [here, elsewhere] = await platform.openAt(path);
+        return elsewhere || docs.some((d) => d !== doc && here !== null && d.path === here);
+      },
     });
     root.querySelector('[data-pane-main]')!.addEventListener('pointerdown', () => touched(doc));
     root.querySelector('[data-pane-foot]')!.addEventListener('pointerdown', () => touched(doc));

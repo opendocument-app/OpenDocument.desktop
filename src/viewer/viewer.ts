@@ -545,6 +545,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /** The file of the document as it was opened or last saved. */
   let origin: platform.Origin | null = null;
 
+  /** False for a document beside or behind the one in use: it must not take the focus. */
+  const inFront = () => pane?.isActive() !== false;
   const dirty = () => editDirty || appliedUnsaved || marksDirty || taken.length > 0 || restored;
 
   /* `*` because the frame has no origin to name. */
@@ -599,7 +601,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const { name, path } = source!;
     filename.textContent = name;
     kindDot.className = `${kindDot.dataset.viewerKind} ${toneOf(name)}`;
-    pane?.onDocument({ name, path });
+    // An entry stands for its archive.
+    pane?.onDocument({ name, path: path ?? parents[0]?.path ?? null });
   }
 
   function showResult(on: boolean) {
@@ -697,7 +700,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     lockIcon.hidden = false;
     passwordForm.hidden = false;
     passwordInput.value = '';
-    passwordInput.focus();
+    if (inFront()) passwordInput.focus();
     return new Promise((resolve) => {
       passwordAnswer = resolve;
     });
@@ -769,6 +772,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     for (const t of Object.values(ALERT_TONES)) alertNote.classList.remove(...t);
     if (message) alertNote.classList.add(...ALERT_TONES[tone]);
     if (message && tone === 'warn' && !choices.length) alertTimer = window.setTimeout(() => showAlert(null), 6000);
+    // Its bar does not show now.
+    if (message && tone === 'error' && !inFront()) pane?.onAlert(message);
   }
 
   /** Set until the sheet is rendered again: a save takes the marks off. */
@@ -1155,7 +1160,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       // so that the first edit does not wait for it.
       if (on && sheet) call('editing.loadFormulas');
     }
-    if (on) currentFrame?.focus();
+    if (on && inFront()) currentFrame?.focus();
   }
 
   function colorOf(tool: string): string {
@@ -1180,6 +1185,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   */
   function sendTool(tool: string | null, recolor = false, fresh = false) {
     if (tool === 'stamp') {
+      // another document may have kept one since
+      signature ??= keptSignature();
       if (!signature) {
         openSignature();
         return;
@@ -1358,7 +1365,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const image = await pictureOf(file);
       if (currentFrame !== frame) return;
       call('editing.insertImage', image);
-      currentFrame?.focus();
+      if (inFront()) currentFrame?.focus();
     } catch (e) {
       showAlert(
         e instanceof RangeError
@@ -1482,6 +1489,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (as || !target) {
       target = await platform.pickSaveTarget(source.path ?? source.name, extension);
       if (!target || currentDoc !== doc) return false;
+      if (await pane?.isOpen(target)) {
+        showAlert(`${platform.baseName(target)} is open too. Close it first, or pick another name.`);
+        return false;
+      }
     }
     const path = target;
     return (await alone(() => (currentDoc === doc ? writeTo(path) : undefined))) ?? false;
@@ -1846,7 +1857,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     showFind(false);
     showAlert(null);
     showStale(0);
-    void currentDoc?.close();
+    void currentDoc?.close().catch(() => {});
     currentDoc = null;
     source = null;
     isArchive = false;
@@ -1959,6 +1970,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         if (JSON.parse(m.value).ops.length) taken.push(m.value);
         answered(m);
         paintChrome();
+        break;
+      case 'focus':
+        pane?.onTouch();
         break;
       case 'press':
         pane?.onTouch();
@@ -2586,9 +2600,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function readyToGo(): Promise<Moved> {
     const { name, path, bytes } = source!;
     const position = await ask('getPosition').catch(() => null);
-    if (!dirty()) {
-      if (path) return { name, path, position };
-      if (!bytes) return { name };
+    // A cell that is still open has a change the page did not report yet.
+    const open = modeOn && canEdit ? await ask('editing.getOperations') : null;
+    if (!dirty() && !(open && JSON.parse(open).ops.length)) {
+      // The other window reads the file, so it has to be the one shown here.
+      const now = path && (await platform.fileOrigin(path).catch(() => null));
+      if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
+      if (!path && !bytes) return { name };
+      if (path) throw new Error('Its file is gone or has changed. Save a copy first.');
       throw new Error('It has no file of its own.');
     }
     const id = `moved${Date.now()}`;
@@ -2932,7 +2951,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   let pictures: { doc: OpenDocument; views: View[] } | null = null;
   function dropPictures() {
-    void pictures?.doc.close();
+    void pictures?.doc.close().catch(() => {});
     pictures = null;
   }
 
@@ -3576,8 +3595,16 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     pick: () => void pickAndOpen(),
     /** Says on the start screen what did not open. */
     fail: (message: string, detail: string) => setIdle(message, detail, true),
-    /** Looks for recent files and checkpoints again. */
+    /** Says it over the document. False where a question is there already. */
+    warn(message: string) {
+      if (alertNote.querySelector('button')) return false;
+      showAlert(message, 'warn');
+      return true;
+    },
+    /** The start screen shows again: looks for recent files and checkpoints, and
+     *  what did not open is old. */
     refresh() {
+      setIdle(IDLE_TITLE, IDLE_HINT);
       paintRecents();
       void paintKept();
     },
@@ -3586,7 +3613,18 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       darken = on;
       void reload();
     },
-    /** The document goes out of sight. */
+    /** The document goes out of sight, and with it what lies over the window. */
+    hide() {
+      if (signDialog.open) signDialog.close();
+      if (presenting) {
+        present(false);
+        paintPresenting(false);
+      }
+      closePalette();
+      showScale(false);
+      showSheetMenu(null);
+    },
+    /** The changes are kept now: the document or the window goes to the back. */
     leave: () => autosave.now(),
     /** The window closes. The checkpoint goes too, unless it has something
      *  that was neither saved nor discarded. */
@@ -3599,6 +3637,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       teardown();
       life.abort();
       overview.stop();
+      backend.stop();
     },
     /** Opens the file, waits for the frame, and gives what the window shows. */
     async smoke(path: string, saveTo: string | null, password: string | null): Promise<string> {

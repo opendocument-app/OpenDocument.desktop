@@ -146,6 +146,10 @@ fn tell_open(window: WebviewWindow, state: tauri::State<'_, State>, paths: Vec<S
     shared.open.insert(window.label().to_string(), paths);
 }
 
+fn real(path: &str) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
 /// The path under which the calling window has the file open. Where another
 /// window has it, that one opens `hand`, or shows the file, and the answer is
 /// empty.
@@ -158,7 +162,6 @@ fn find_open(
     hand: Option<String>,
 ) -> Result<Option<String>, String> {
     refuse_print_window(&window)?;
-    let real = |p: &str| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
     let wanted = real(&path);
     let open = state.shared.lock().unwrap().open.clone();
     let has = |label: &str| {
@@ -182,6 +185,24 @@ fn find_open(
         return Ok(Some(String::new()));
     }
     Ok(None)
+}
+
+/// Where a file is open: its path in the calling window, and whether another
+/// window has it.
+#[tauri::command]
+fn open_at(
+    window: WebviewWindow,
+    state: tauri::State<'_, State>,
+    path: String,
+) -> (Option<String>, bool) {
+    let wanted = real(&path);
+    let open = state.shared.lock().unwrap().open.clone();
+    let has = |paths: &Vec<String>| paths.iter().find(|p| real(p) == wanted).cloned();
+    let here = open.get(window.label()).and_then(has);
+    let elsewhere = open
+        .iter()
+        .any(|(label, paths)| label != window.label() && has(paths).is_some());
+    (here, elsewhere)
 }
 
 fn new_document_window(
@@ -448,6 +469,7 @@ pub fn run() {
             open_window,
             tell_open,
             find_open,
+            open_at,
             start_print,
             take_print,
             set_menu_check,

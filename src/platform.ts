@@ -175,6 +175,11 @@ export function findOpen(path: string, hand?: string) {
   return invoke<string | null>('find_open', { path, hand: hand ?? null });
 }
 
+/** Where a file is open: its path in this window, and whether another has it. */
+export function openAt(path: string) {
+  return invoke<[string | null, boolean]>('open_at', { path });
+}
+
 export function onMenu(handler: (id: string) => void) {
   return hear('menu', handler);
 }
