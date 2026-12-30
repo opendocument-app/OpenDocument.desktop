@@ -17,7 +17,9 @@ Unsupported formats and rendering bugs belong there, not here.
 src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
 src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
-src/viewer/viewer.ts       one document: open, render, sheets, search, zoom, edit, save, print
+src/viewer/viewer.ts       the pane of a document: its controls and messages, and what they do
+src/viewer/open-document.ts opens a file in the engine: its type, its password, what may be done with it
+src/viewer/session.ts      one open document: the engine's, its file, its changes
 src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's buttons, the menu button
 src/viewer/document-frame.ts the frame of the rendered document, and the talk with it
 src/viewer/page.ts         what the parts of the viewer may ask of the rendered document
