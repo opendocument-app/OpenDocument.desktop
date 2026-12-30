@@ -122,6 +122,8 @@ export function startTitleBar(app: HTMLElement) {
     maximize.title = maximize.ariaLabel = on ? 'Restore' : 'Maximize';
   }
   window.addEventListener('resize', () => void paint());
+  // The page keeps its size there, but the maximize area is in real pixels.
+  void platform.onScale(() => void paint());
   // The styles can come after this script, and give the buttons their size.
   const sized = new ResizeObserver(() => void paint());
   sized.observe(left);

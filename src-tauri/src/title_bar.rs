@@ -75,7 +75,7 @@ impl TitleBar {
 pub fn attach(window: &WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
-        use gtk::gdk::ModifierType;
+        use gtk::gdk::{keys::Key, Keymap, ModifierType};
         use gtk::glib::Propagation;
         use gtk::prelude::WidgetExt;
         let own = window.clone();
@@ -83,18 +83,30 @@ pub fn attach(window: &WebviewWindow) {
             let Ok(gtk_window) = own.gtk_window() else {
                 return;
             };
-            gtk_window.connect_key_press_event(move |_, event| {
+            gtk_window.connect_key_press_event(move |widget, event| {
                 let held = |modifier| event.state().contains(modifier);
                 let Some(key) = event.keyval().to_unicode() else {
                     return Propagation::Proceed;
                 };
-                let taken = take_key(
-                    &own,
-                    key,
-                    held(ModifierType::CONTROL_MASK),
-                    held(ModifierType::SHIFT_MASK),
-                    held(ModifierType::MOD1_MASK),
-                );
+                let mut keys = vec![key];
+                // As in a menu bar, a key of a Cyrillic or Greek layout counts
+                // as what it is in the other layouts of the user.
+                if !key.is_ascii() {
+                    if let Some(map) = Keymap::for_display(&widget.display()) {
+                        let all = map.entries_for_keycode(event.hardware_keycode().into());
+                        let plain = all.into_iter().filter(|(at, _)| at.level() == 0);
+                        keys.extend(plain.filter_map(|(_, key)| Key::from(key).to_unicode()));
+                    }
+                }
+                let taken = keys.into_iter().any(|key| {
+                    take_key(
+                        &own,
+                        key,
+                        held(ModifierType::CONTROL_MASK),
+                        held(ModifierType::SHIFT_MASK),
+                        held(ModifierType::MOD1_MASK),
+                    )
+                });
                 if taken {
                     Propagation::Stop
                 } else {

@@ -162,6 +162,11 @@ export function titleAction(action: 'minimize' | 'maximize' | 'double-click') {
   return invoke<void>('title_action', { action });
 }
 
+/** The window came to a screen of another scale. */
+export function onScale(handler: () => void) {
+  return getCurrentWindow().onScaleChanged(handler);
+}
+
 export function isMaximized() {
   return getCurrentWindow().isMaximized();
 }

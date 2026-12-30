@@ -389,6 +389,13 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
             .entry(w.label().to_string())
             .or_default()
             .extend(paths);
+    } else if app.try_state::<title_bar::TitleBar>().is_none() {
+        // macOS sends the files of a launch before the first window is made.
+        shared
+            .pending
+            .entry("main".into())
+            .or_default()
+            .extend(paths);
     } else {
         drop(shared);
         let _ = new_document_window(app, paths, None);
