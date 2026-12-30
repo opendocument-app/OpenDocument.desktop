@@ -40,6 +40,10 @@ src/viewer/search.ts       the search strip
 src/viewer/text-scale.ts   the size of the text for reading
 src/viewer/picture.ts      a picked picture, made ready for the engine
 src/viewer/controls.ts     finds the controls of a pane, and places popups
+src/viewer/alert.ts        the message under the bar of a document
+src/viewer/saving.ts       writes a document to its file, unless another program changed that
+src/viewer/kept-changes.ts the checkpoints of a document: kept, restored, dropped
+src/viewer/leaving.ts      how a document goes: the question at a close, the move to another window
 src/viewer/changes.ts      the unsaved changes of one document, and the bytes for a save
 src/viewer/checkpoint.ts   makes the file of a checkpoint
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
@@ -63,8 +67,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   with an opaque origin, so it cannot reach Tauri.
 - **A part of the viewer owns its controls and its state.** `viewer.ts` makes
   each with `create*`, gives it a `Page` or a small host, and calls only what it
-  returns. No part knows another, and none but `viewer.ts` uses Tauri. The edit
-  strip does the same for its tools.
+  returns. No part knows another, and none but `viewer.ts` uses Tauri: what a
+  part needs of it comes with its host. The edit strip does the same for its
+  tools.
 - **One viewer per document, several in a window.** Each has a pane of the grid
   with its own bar, frame and state, and the start screen is a pane too. A pane
   never moves in the page, because a frame that moves loads again. Each
