@@ -1,11 +1,9 @@
 /*
   The viewer of one document, ported from the website (`src/scripts/viewer.ts`).
 
-  The document lives in an iframe that runs the scripts of the renderer and
-  `frame-bridge.js`, and nothing else of ours. The frame is sandboxed without
-  `allow-same-origin`, so this side never touches its DOM: every command goes
-  over `postMessage`, and every answer comes back the same way. The engine
-  holds the open document. An edit goes into it, and a save comes out of it.
+  The page of the document lives in a frame of its own; `document-frame.ts` has
+  the talk with it. The engine holds the open document. An edit goes into it,
+  and a save comes out of it.
 
   The differences from the website:
   - The engine is a `Backend`, and every call to it is async.
@@ -19,15 +17,14 @@ import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
-import bridgeSource from './frame-bridge.js?raw';
 import { createAutosave } from './autosave';
 import { createColourTools } from './colour-tools';
 import { createCommentForm } from './comment-form';
 import { controlsOf, keepFocus } from './controls';
+import { createDocumentFrame } from './document-frame';
 import { paneMarkup, recentItem, toneOf } from './markup';
 import type { Elsewhere, PaneEvents } from './shell';
 import { applyLog, type SheetOp } from './apply-log';
-import type { Page } from './page';
 import { createParts, type PartKind } from './parts';
 import { pictureOf } from './picture';
 import { createSearch } from './search';
@@ -116,13 +113,6 @@ function inlineEntry(url: string): Uint8Array {
 function extensionOf(name: string) {
   const dot = name.lastIndexOf('.');
   return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
-}
-
-/* The bridge goes after the scripts of the renderer, at the end of the body. */
-function withBridge(html: string) {
-  const script = `<script>${bridgeSource}</script>`;
-  const end = html.lastIndexOf('</body>');
-  return end < 0 ? html + script : html.slice(0, end) + script + html.slice(end);
 }
 
 /* The print window shows the markup as a top-level page. It needs no script:
@@ -254,7 +244,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const redoBtns = all<HTMLButtonElement>('redo');
   const openOnly = all('open');
 
-  let currentFrame: HTMLIFrameElement | null = null;
   let currentDoc: OpenDocument | null = null;
   /** The source of the open document. A save replaces the bytes and the path. */
   let source: Source | null = null;
@@ -339,10 +328,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let encrypted = false;
   let savePassword: string | null = null;
 
-  /** Answers the frame owes, by the id of the question. */
-  const asks = new Map<number, (detail: { value?: any; error?: string }) => void>();
-  let nextAsk = 1;
-
   /** The open document is a checkpoint, which its file does not have yet. */
   let restored = false;
   /** The checkpoint that this document is, from the start of its restore. */
@@ -362,67 +347,45 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const inFront = () => pane?.isActive() !== false;
   const dirty = () => editDirty || appliedUnsaved || marksDirty || taken.length > 0 || restored;
 
-  /* `*` because the frame has no origin to name. */
-  function post(message: Record<string, unknown>) {
-    currentFrame?.contentWindow?.postMessage(message, '*');
-  }
-
-  /** Calls `odr.<name>` in the page, without an answer. */
-  function call(name: string, ...args: unknown[]) {
-    post({ call: name, args });
-  }
-
-  /* A call with an answer. A frame that never answers - torn down meanwhile -
-     fails the ask rather than hanging the button that waits on it. */
-  function ask(name: string, ...args: unknown[]): Promise<any> {
-    return question({ call: name, args });
-  }
-
-  function question(message: Record<string, unknown>): Promise<any> {
-    return new Promise((resolve, reject) => {
-      const id = nextAsk++;
-      const timer = window.setTimeout(() => {
-        asks.delete(id);
-        reject(new Error('The document did not answer.'));
-      }, 5000);
-      asks.set(id, ({ value, error }) => {
-        window.clearTimeout(timer);
-        if (error === undefined) resolve(value);
-        else reject(new Error(error));
-      });
-      post({ ...message, id });
-    });
-  }
-
-  function answered(detail: { id: number; value?: any; error?: string }) {
-    const settle = asks.get(detail?.id);
-    asks.delete(detail?.id);
-    settle?.(detail);
-  }
-
-  /* An edit that first asks the page where it is. One at a time, so that a
-     second press asks after the first one moved. */
-  let turn: Promise<void> = Promise.resolve();
-  function inTurn(step: () => Promise<void>) {
-    const frame = currentFrame;
-    turn = turn.then(() => (frame === currentFrame ? step() : undefined)).catch((e) => console.warn(e));
-  }
+  const frame = createDocumentFrame(frameHost, signal, {
+    renderer: onRendererEvent,
+    taken(log) {
+      if (JSON.parse(log).ops.length) taken.push(log);
+      paintChrome();
+    },
+    focus: () => pane?.onTouch(),
+    press() {
+      pane?.onTouch();
+      closePopups();
+      parts.hideMenu();
+    },
+    escape: closeTopmost,
+    find: () => search.open(),
+    next: (step) => pane?.onNext(step),
+    table(inside) {
+      inTable = inside;
+      paintChrome();
+    },
+    link: platform.openLink,
+    entry(path, save, name) {
+      if (isArchive) void openEntry(path, save, name);
+    },
+  });
+  const { call, ask, inTurn } = frame;
 
   const format = (style: Record<string, unknown>) => call('editing.format', style);
 
-  const page: Page = { call, ask, focus: () => currentFrame?.focus() };
-
-  const search = createSearch(root, page);
+  const search = createSearch(root, frame);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
   const signature = createSignature(root, () => armSignature());
 
   const comment = createCommentForm(root, {
     async insert(content) {
-      const frame = currentFrame;
+      const stays = frame.watch();
       const done = await ask('editing.insertComment', content).catch(() => false);
-      return done === true && currentFrame === frame;
+      return done === true && stays();
     },
-    focusPage: page.focus,
+    focusPage: frame.focus,
   });
 
   const colours = createColourTools(root, signal, {
@@ -458,7 +421,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       sheetNames,
       current: pageIndex,
     }),
-    page,
+    page: frame,
     decode: decodeAgain,
     setCurrent(index) {
       pageIndex = index;
@@ -854,13 +817,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     sheetTabs.paint(sheet ? { names: sheetNames, current: pageIndex, changeable } : null);
   }
 
-  function closeCell() {
-    post({ odrViewer: true, type: 'closeCell' });
-  }
-
   /* A cell still open is taken first: its editor would stay over the other sheet. */
   function turnToSheet(index: number) {
-    closeCell();
+    frame.closeCell();
     call('setPage', index);
   }
 
@@ -949,7 +908,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       // so that the first edit does not wait for it.
       if (on && sheet) call('editing.loadFormulas');
     }
-    if (on && inFront()) currentFrame?.focus();
+    if (on && inFront()) frame.focus();
   }
 
   /*
@@ -1002,15 +961,15 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       return;
     }
     // From the slide the edits act on, which need not be the top one in view.
-    const frame = currentFrame;
+    const stays = frame.watch();
     const from = modeOn ? ask('editing.currentSlide').catch(() => null) : Promise.resolve(null);
     void from.then((slide) => {
-      if (currentFrame !== frame) return;
+      if (!stays()) return;
       if (typeof slide === 'number') call('presentation.start', slide);
       else call('presentation.start');
     });
     void frameHost.requestFullscreen?.().catch(() => {});
-    currentFrame?.focus();
+    frame.focus();
   }
 
   function paintPresenting(on: boolean) {
@@ -1021,12 +980,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   async function insertPicture(file: File) {
-    const frame = currentFrame;
+    const stays = frame.watch();
     try {
       const image = await pictureOf(file);
-      if (currentFrame !== frame) return;
+      if (!stays()) return;
       call('editing.insertImage', image);
-      if (inFront()) currentFrame?.focus();
+      if (inFront()) frame.focus();
     } catch (e) {
       showAlert(
         e instanceof RangeError
@@ -1063,7 +1022,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const before = appliedUnsaved;
       appliedUnsaved ||= editDirty;
       try {
-        await question({ odrViewer: true, type: 'take' });
+        await frame.takeChanges();
       } catch (e) {
         if (!taken.length) appliedUnsaved = before;
         throw e;
@@ -1112,7 +1071,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Whether the page has edits that it did not hand over. It takes what a cell
      holds only as the cell closes, so that comes first. True without an answer. */
   async function hasPageEdits() {
-    closeCell();
+    frame.closeCell();
     const log: string | null = await ask('editing.getOperations').catch(() => null);
     return log === null || JSON.parse(log).ops.length > 0;
   }
@@ -1269,7 +1228,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   const autosave = createAutosave({
-    busy: () => question({ odrViewer: true, type: 'busy' }).catch(() => true),
+    busy: () => frame.isBusy().catch(() => true),
     read: changesNow,
     keep: keepChanges,
     drop,
@@ -1455,7 +1414,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Stops the input of a document that is about to go. False where it has
      changes, also in a cell that is still open, and it goes on. */
   async function holdToGo() {
-    const focused = document.activeElement === currentFrame;
+    const focused = frame.hasFocus();
     root.inert = true;
     let clean = true;
     if (modeOn && canEdit) {
@@ -1466,7 +1425,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
     if (clean && !dirty()) return true;
     stay();
-    if (focused) currentFrame?.focus();
+    if (focused) frame.focus();
     return false;
   }
 
@@ -1491,8 +1450,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     passwordAnswer = null;
     encrypted = false;
     savePassword = null;
-    for (const [, settle] of asks) settle({ error: 'The document was closed.' });
-    asks.clear();
     modeOn = false;
     canEdit = false;
     canFormat = false;
@@ -1552,24 +1509,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     parents = [];
     entryOnReady = null;
     upBtn.hidden = true;
-    frameHost.replaceChildren();
-    currentFrame = null;
+    frame.clear();
     zoomBar.hidden = true;
     cutNote.hidden = true;
     paintChrome();
-  }
-
-  /* A new iframe for each render, in a container that is visible already. */
-  function mountFrame(html: string) {
-    const frame = document.createElement('iframe');
-    frame.title = 'Rendered document';
-    // `allow-scripts` without `allow-same-origin`: the scripts of the renderer
-    // run, and the document gets an opaque origin. See the website viewer.
-    frame.setAttribute('sandbox', 'allow-scripts');
-    frame.className = 'h-full w-full border-0';
-    frameHost.replaceChildren(frame);
-    currentFrame = frame;
-    frame.srcdoc = withBridge(html);
   }
 
   /*
@@ -1598,7 +1541,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     cuts = new Map(views.map((v, i) => [i === whole ? '' : v.name, v.sheetCut]));
     showSheetCut();
     paintChrome();
-    mountFrame(html);
+    frame.mount(html);
   }
 
   /*
@@ -1620,13 +1563,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Stops the input of a page without changes, for another to take its place.
      False where there are changes: they stay, and the page goes on. */
   async function holdStill() {
-    const frame = currentFrame;
-    if (!frame) return false;
-    const focused = document.activeElement === frame;
-    frame.inert = true;
+    if (!frame.isMounted()) return false;
+    const goOn = frame.hold();
     if (!(await hasPageEdits())) return true;
-    frame.inert = false;
-    if (focused) frame.focus();
+    goOn();
     return false;
   }
 
@@ -1637,75 +1577,22 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     sheetTabs.closeMenu();
   }
 
-  window.addEventListener('message', (event) => {
-    if (!currentFrame || event.source !== currentFrame.contentWindow) return;
-    const m = event.data;
-    // The renderer posts strings, the bridge objects.
-    if (typeof m === 'string') {
-      onPage(m);
-      return;
-    }
-    if (!m || m.odrViewer !== true) return;
-    switch (m.type) {
-      case 'background':
-        // The canvas the renderer painted, for the frame to wear on the
-        // overscroll. On the element, so the document stays as it was written.
-        if (m.color && !/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(m.color)) {
-          currentFrame.style.background = m.color;
-        }
-        break;
-      case 'answer':
-        answered(m);
-        break;
-      case 'taken':
-        // Kept here and not by who asked: the page does not have them any more.
-        if (JSON.parse(m.value).ops.length) taken.push(m.value);
-        answered(m);
-        paintChrome();
-        break;
-      case 'focus':
-        pane?.onTouch();
-        break;
-      case 'press':
-        pane?.onTouch();
-        closePopups();
-        parts.hideMenu();
-        break;
-      case 'table':
-        inTable = m.inside === true;
-        paintChrome();
-        break;
-      case 'escape':
-        if (sheetTabs.isMenuOpen()) sheetTabs.closeMenu();
-        else if (colours.isOpen()) colours.close();
-        else if (comment.isOpen()) comment.close();
-        else if (search.isOpen()) search.close();
-        else if (textScale.isOpen()) textScale.close();
-        else if (modeOn) setMode(false);
-        break;
-      case 'next':
-        pane?.onNext(m.step === -1 ? -1 : 1);
-        break;
-      case 'find':
-        search.open();
-        break;
-      case 'link':
-        if (typeof m.href === 'string') platform.openLink(m.href);
-        break;
-      case 'entry':
-        if (isArchive && typeof m.path === 'string' && m.path) {
-          void openEntry(m.path, m.save === true, typeof m.name === 'string' ? m.name : '');
-        }
-        break;
-    }
-  }, { signal });
+  /* Escape closes one thing at a time, and then leaves the edit mode. */
+  function closeTopmost() {
+    if (sheetTabs.isMenuOpen()) sheetTabs.closeMenu();
+    else if (colours.isOpen()) colours.close();
+    else if (comment.isOpen()) comment.close();
+    else if (search.isOpen()) search.close();
+    else if (textScale.isOpen()) textScale.close();
+    else if (modeOn) setMode(false);
+  }
 
   /*
     The document is there and says what it offers. The engine answered for the
     format and the document; the page answers for the markup it was given.
   */
   async function onReady(offers: any) {
-    const frame = currentFrame;
+    const stays = frame.watch();
     const calls: string[] = offers?.editing?.editable === true ? offers.editing.gestures : [];
     const [zoom, shown, scale, layouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
@@ -1713,7 +1600,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       offers?.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
-    if (!frame || currentFrame !== frame) return;
+    if (!stays()) return;
 
     canEdit = canEdit && offers?.editing?.editable === true;
     gestures = calls;
@@ -1744,7 +1631,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     positionOnReady = null;
     if (entryOnReady !== null) {
       frame.focus();
-      post({ odrViewer: true, type: 'focusEntry', path: entryOnReady });
+      frame.focusEntry(entryOnReady);
       entryOnReady = null;
     }
     readyHook?.();
@@ -1758,23 +1645,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (partKind === 'sheet') void parts.refresh();
   }
 
-  /*
-    What the page posts, rendered with `hostOrigin`: one JSON string of
-    `{type, detail}`, the answer to an `ask` or a callback. The page owns the
-    wording; the window decides what a reader sees.
-  */
-  function onPage(message: string) {
-    let type: unknown;
-    let detail: any;
-    try {
-      ({ type, detail } = JSON.parse(message));
-    } catch {
-      return;
-    }
+  /* The page owns the wording; the window decides what a reader sees. */
+  function onRendererEvent(type: unknown, detail: any) {
     switch (type) {
-      case 'answer':
-        answered(detail);
-        break;
       case 'ready':
         void onReady(detail);
         break;
@@ -2236,14 +2109,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function handOver(): Promise<Moved | null> {
     if (busy || moving || !currentDoc || !source) return null;
     const { name } = source;
-    const focused = document.activeElement === currentFrame;
+    const focused = frame.hasFocus();
     // It takes no input from here, so nothing is left behind.
     moving = root.inert = true;
     try {
       return (await alone(readyToGo)) ?? null;
     } catch (e: any) {
       moving = root.inert = false;
-      if (focused) currentFrame?.focus();
+      if (focused) frame.focus();
       showAlert(`${name} could not move to another window. ${e?.message ?? e}`);
       return null;
     }
@@ -2299,9 +2172,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
      where the document has changes, also in a cell that is still open: it stays. */
   async function reopen(from: Source): Promise<boolean> {
     const doc = currentDoc;
-    const position = currentFrame && (await ask('getPosition').catch(() => null));
+    const position = frame.isMounted() ? await ask('getPosition').catch(() => null) : null;
     if (currentDoc !== doc || dirty()) return false;
-    if (canEdit && currentFrame && !(await holdStill())) return false;
+    if (canEdit && frame.isMounted() && !(await holdStill())) return false;
     if (currentDoc !== doc) return false;
     await openSafely(from, savePassword, parents);
     if (currentDoc && source === from) positionOnReady = position;
@@ -2461,7 +2334,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
      and a drawing take a picture without a caret. */
   async function atTheCaret(insert: () => void, what?: string) {
     const free = gestures.includes('insertSlide') || (isDrawing && what === 'picture');
-    if (!free && !(await question({ odrViewer: true, type: 'hasCaret' }))) {
+    if (!free && !(await frame.hasCaret())) {
       if (drawing) await arm(null);
       showAlert('Put the cursor in the text first.', 'warn');
       return;
@@ -2678,7 +2551,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       paintRecents();
       void paintKept();
     },
-    focus: () => currentFrame?.focus(),
+    focus: frame.focus,
     setDarken(on: boolean) {
       darken = on;
       void reload();
