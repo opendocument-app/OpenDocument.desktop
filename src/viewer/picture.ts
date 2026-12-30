@@ -13,9 +13,9 @@ const REDRAWN_SIDE = 4096;
 /** The longest side a new picture gets, in centimetres. */
 const PICTURE_SIDE = 12;
 
-/* Whether a JPEG lies on its side with an EXIF note to turn it. The browser
-   follows the note, but office suites do not. */
-async function isTurned(file: File) {
+/** Whether a JPEG lies on its side with an EXIF note to turn it. The browser
+    follows the note, but office suites do not. */
+export async function isTurned(file: File) {
   const view = new DataView(await file.slice(0, 128 * 1024).arrayBuffer());
   try {
     if (view.getUint16(0) !== 0xffd8) return false;

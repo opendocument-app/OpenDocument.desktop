@@ -237,9 +237,9 @@ pub fn maximize_area(window: WebviewWindow, area: Option<[f64; 4]>) -> Result<()
     #[cfg(windows)]
     {
         let own = window.clone();
-        return window
+        window
             .run_on_main_thread(move || snap::place(&own, area))
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
