@@ -13,33 +13,34 @@
   - The menu and the window belong to `shell.ts`, which has a viewer for each
     document and one for the start screen.
 */
-import type { Backend, OpenDocument, OpenOptions, Recalculation, View } from '../core/backend';
+import type { Backend, OpenDocument, Recalculation, View } from '../core/backend';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
 import { createAutosave } from './autosave';
-import { createChanges } from './changes';
-import { makeCheckpoint, type CheckpointSource } from './checkpoint';
+import { makeCheckpoint } from './checkpoint';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
-import { editHint, NO_OFFERS } from './edit-offers';
+import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
 import { createEditStrip } from './edit-strip';
 import { paneMarkup, recentItem, toneOf } from './markup';
 import type { Elsewhere, PaneEvents } from './shell';
-import { applyLog } from './apply-log';
-import { createParts, type PartKind } from './parts';
+import {
+  detectType,
+  extensionOf,
+  isStill,
+  NO_RIGHTS,
+  openDocument,
+  OpenError,
+  openErrorOf,
+  SHEET_CAPS,
+  type Rights,
+} from './open-document';
+import { createParts } from './parts';
 import { createSearch } from './search';
+import { createSession, type Rendered, type Session, type Snapshot, type Source } from './session';
 import { createSheetTabs } from './sheet-tabs';
 import { createTextScale, keptTextScale } from './text-scale';
-
-/*
-  The most cells that one sheet writes. The markup of a sheet goes into
-  `srcdoc` as one string, so a big sheet costs memory and time before
-  anything paints. A styled cell is about 226 bytes, so this is about 45 MB.
-  Android caps at 100,000 rows and 500 columns, and that cap applies too.
-*/
-const SHEET_CELL_BUDGET = 200_000;
-const SHEET_LIMIT = { rows: 100_000, columns: 500 };
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4;
@@ -83,11 +84,6 @@ function inlineEntry(url: string): Uint8Array {
   return bytes;
 }
 
-function extensionOf(name: string) {
-  const dot = name.lastIndexOf('.');
-  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
-}
-
 /* The print window shows the markup as a top-level page. It needs no script:
    the print render lays out everything, and the scripts are the editor. */
 function withoutScripts(html: string) {
@@ -96,20 +92,52 @@ function withoutScripts(html: string) {
   return '<!doctype html>\n' + doc.documentElement.outerHTML;
 }
 
-/* A file to open: the bytes and the path they came from. A blank document
-   has no bytes, and a document that was never saved has no path. */
 const NOT_RESTORED = 'The unsaved changes could not be restored.';
 
-interface Source {
-  bytes: Uint8Array | null;
-  name: string;
-  path: string | null;
-  /** The file at `path` as the bytes were read or written. A checkpoint has
-      the one of its original. */
-  origin?: platform.Origin | null;
-  /** In an archive the open document came from: the path of that entry. */
+/** How a file opens, beside its bytes. */
+interface OpenHow {
+  /** The password from an earlier open of the same file. */
+  password?: string | null;
+  /** The archives it comes from, the innermost last. */
+  parents?: Source[];
+  /** It is this checkpoint. */
+  kept?: platform.Checkpoint;
+  /** Where the reader was in it. */
+  position?: unknown;
+  /** The entry of an archive that takes the focus. */
   entry?: string;
 }
+
+/** What is true of the document on the screen, until the next one. */
+interface PageState {
+  /** What the engine allows, less what the page does not offer. */
+  rights: Rights;
+  offers: EditOffers;
+  editing: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** The names of the sheets. An edit can change them. */
+  sheets: string[];
+  /** What the page leaves out of each. */
+  cuts: Rendered['cuts'];
+  /** The sheet or slide it shows, from 0. */
+  index: number;
+  /** What a new page does once it is ready: it goes to the edit mode, to the
+      place of the reader, and to an entry. */
+  resume: { editing: boolean; position: unknown; entry: string | null };
+}
+
+const newState = (): PageState => ({
+  rights: NO_RIGHTS,
+  offers: NO_OFFERS,
+  editing: false,
+  canUndo: false,
+  canRedo: false,
+  sheets: [],
+  cuts: new Map(),
+  index: 0,
+  resume: { editing: false, position: null, entry: null },
+});
 
 export interface ViewerOptions {
   root: HTMLElement;
@@ -187,74 +215,39 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const redoBtns = all<HTMLButtonElement>('redo');
   const openOnly = all('open');
 
-  let currentDoc: OpenDocument | null = null;
-  /** The source of the open document. A save replaces the bytes and the path. */
-  let source: Source | null = null;
-  /** Whether the open document is an archive, whose entries open from its list. */
-  let isArchive = false;
-  /** The archives the open document was opened from, the innermost last. */
+  /** The open document. Null until it is on its way to the screen. */
+  let session: Session | null = null;
+  let state = newState();
+  /** The archives the document was opened from, the innermost last. */
   let parents: Source[] = [];
-  /** The archive entry that takes the focus once the frame reports in. */
-  let entryOnReady: string | null = null;
   /** True while an entry of the archive is read or saved. */
   let readingEntry = false;
+  /** Ends an open that another one or a close overtakes. */
+  let opening = new AbortController();
   /** True from the start of an open until the document shows. */
   let busy = false;
-
-  let spreadsheet = false;
-  /** The names of the sheets: the engine's views after the first, and after an
-      edit what the page answers. */
-  let sheetNames: string[] = [];
-  /** The sheet or slide the page shows, from 0, as it reports it. */
-  let pageIndex = 0;
-
-  let canEdit = false;
-  let canMark = false;
-  let editOnReady = false;
-  let modeOn = false;
-  let canUndo = false;
-  let canRedo = false;
   let currentZoom = 1;
-  /** What the page takes, once it is ready. */
-  let offers = NO_OFFERS;
-  /** Whether the pages of the open pdf can be moved, turned, added and
-      removed. Its permissions can refuse that and still take marks. */
-  let canArrange = false;
-  let canPresent = false;
-  let isDrawing = false;
   /** A slide show runs. */
   let presenting = false;
-  /** Where the reader was, for the next frame to go to once it reports in. */
-  let positionOnReady: unknown = null;
-  /** The mime type of what is open. */
-  let kind: string | undefined;
-  /** How the document opened, for a second decode: from the bytes, or as a new
-      one of the type `blank`. */
-  let opened: { base: Uint8Array | null; blank: number | undefined; options: OpenOptions } | null = null;
-  /** What the overview lists; null for a document without parts. */
-  let partKind: PartKind | null = null;
 
-  let passwordAnswer: ((password: string | null) => void) | null = null;
-  /** Null for a document without one. */
-  let savePassword: string | null = null;
-
+  let passwordAnswer: ((password: string) => void) | null = null;
   /** The checkpoint that this document is, from the start of its restore. */
   let keptId: string | null = null;
   /** It is on its way to the screen. */
   let restoring = false;
-  /** Grows with each open and close, so that an open that is overtaken stops. */
-  let opening = 0;
   /** It is on its way to another window. */
   let moving = false;
   /** The user let the changes go, and the document is about to close. */
   let discarded = false;
+  const isDirty = () => session?.changes.dirty() ?? false;
+  const canChange = () => state.rights.edit || state.rights.mark;
   /** False for a document beside or behind the one in use: it must not take the focus. */
   const inFront = () => pane?.isActive() !== false;
 
   const frame = createDocumentFrame(frameHost, signal, {
     renderer: onRendererEvent,
     taken(log) {
-      changes.take(log);
+      session?.changes.take(log);
       paintChrome();
     },
     focus: () => pane?.onTouch(),
@@ -269,13 +262,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     table: (inside) => strip.showInTable(inside),
     link: platform.openLink,
     entry(path, save, name) {
-      if (isArchive) void openEntry(path, save, name);
+      if (session?.opened.archive) void openEntry(path, save, name);
     },
   });
   const { call, ask, inTurn } = frame;
-
-  const newChanges = () => createChanges({ page: frame, editing: () => modeOn, handedOver: keepSoon });
-  let changes = newChanges();
 
   const search = createSearch(root, frame);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
@@ -291,7 +281,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     turnTo: turnToSheet,
     select(index) {
       turnToSheet(index);
-      pageIndex = index;
+      state.index = index;
       showSheetCut();
       paintSheetTabs();
     },
@@ -302,26 +292,25 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   const parts = createParts(root, signal, {
     document: () => ({
-      kind: partKind,
-      editing: modeOn,
+      kind: session?.opened.parts ?? null,
+      editing: state.editing,
       changeable: canChangeParts(),
-      arrangeable: canArrange,
-      markable: canMark,
-      sheetNames,
-      current: pageIndex,
+      arrangeable: state.rights.arrange,
+      markable: state.rights.mark,
+      sheetNames: state.sheets,
+      current: state.index,
     }),
     page: frame,
-    decode: decodeAgain,
+    decode: async (options, edited) => session?.decode(backend, options, edited) ?? null,
     setCurrent(index) {
-      pageIndex = index;
+      state.index = index;
     },
     slideLayout: strip.slideLayout,
     inTurn,
     say: (message) => showAlert(message, 'warn'),
   });
 
-  function showName() {
-    const { name, path } = source!;
+  function showName({ name, path }: Source) {
     filename.textContent = name;
     kindDot.className = `${kindDot.dataset.viewerKind} ${toneOf(name)}`;
     // An entry stands for its archive.
@@ -340,6 +329,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /** What the panel said, in order. The smoke mode reports it on a failure. */
   const trail: string[] = [];
 
+  /* The message can paint before the engine starts a long call. */
   function setBusy(message: string) {
     trail.push(message);
     passwordForm.hidden = true;
@@ -349,6 +339,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     hint.hidden = true;
     status.textContent = message;
     status.classList.remove('text-red-600', 'dark:text-red-400');
+    return nextFrame();
   }
 
   function setIdle(message: string, detail: string, isError = false) {
@@ -393,7 +384,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
   }
 
-  /* Lets the busy message paint before the engine starts a long call. */
+  /* Resolves once what changed is painted. */
   const nextFrame = () =>
     new Promise<void>((resolve) => {
       let settled = false;
@@ -406,7 +397,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       setTimeout(finish, 50);
     });
 
-  function askPassword(name: string, wrong: boolean): Promise<string | null> {
+  /* Fails where the open that asks is overtaken. */
+  function askPassword(name: string, wrong: boolean, signal: AbortSignal): Promise<string> {
     // An archive entry asks while the archive's result is still up.
     showResult(false);
     spinner.hidden = true;
@@ -424,24 +416,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     passwordForm.hidden = false;
     passwordInput.value = '';
     if (inFront()) passwordInput.focus();
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       passwordAnswer = resolve;
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
-  }
-
-  function friendlyError(e: any, name: string): [string, string] {
-    switch (e?.name) {
-      case 'UnsupportedFileType':
-      case 'UnknownFileType':
-        return [`${name} is not a format we can open`, 'Try an ODT, DOCX, XLSX, PPTX or PDF file.'];
-      case 'FileEncrypted':
-        return [`${name} is password-protected`, 'Open it again, and type its password.'];
-      case 'FileNotFound':
-      case 'NoDocumentFile':
-        return [`${name} could not be read`, 'The file looks empty or truncated.'];
-      default:
-        return [`${name} could not be opened`, e?.message ? String(e.message) : 'Unknown error.'];
-    }
   }
 
   function showCut(cut: View['sheetCut']) {
@@ -464,9 +442,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* The note is for the sheet shown. A csv has no sheets, so it has the one of
      the document. */
-  let cuts = new Map<string, View['sheetCut']>();
   function showSheetCut() {
-    showCut(cuts.get(sheetNames.length ? sheetNames[pageIndex] : ''));
+    showCut(state.cuts.get(state.sheets.length ? state.sheets[state.index] : ''));
   }
 
   const ALERT_TONES = {
@@ -500,8 +477,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   function showRefused() {
-    if (changes.hasRefused()) showAlert('Some of your changes could not be saved and were taken back.');
-    changes.tellRefused();
+    if (session?.changes.hasRefused()) showAlert('Some of your changes could not be saved and were taken back.');
+    session?.changes.tellRefused();
   }
   function showStale(count: number) {
     if (!count) {
@@ -513,7 +490,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   function onStale(count: number) {
-    if (count) changes.reportStale();
+    if (count) session?.changes.reportStale();
     showStale(count);
   }
 
@@ -526,55 +503,59 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   let saidDirty = false;
   function paintChrome() {
-    if (changes.dirty() !== saidDirty) {
+    const { editing, rights, canUndo, canRedo } = state;
+    const dirty = isDirty();
+    // A document that was never saved has no file yet, so its first save is a
+    // "Save As". That works also without changes.
+    const unsaved = dirty || session?.source().path === null;
+    if (dirty !== saidDirty) {
       saidDirty = !saidDirty;
       pane?.onDirty(saidDirty);
     }
     paintPen();
-    saveBtn.hidden = !((canEdit || canMark) && (modeOn || changes.dirty() || source?.path === null));
-    // A document that was never saved has no file yet, so its first save is a
-    // "Save As". That works also without changes.
-    saveBtn.disabled = !(changes.dirty() || (source !== null && source.path === null));
+    saveBtn.hidden = !(canChange() && (editing || unsaved));
+    saveBtn.disabled = !unsaved;
 
-    presentBtn.hidden = !canPresent;
+    presentBtn.hidden = !rights.present;
     // A narrow bar has no room for them beside undo and redo, nor for Print
     // beside Save.
-    presentBtn.classList.toggle('max-sm:hidden', modeOn);
-    textScale.setCompact(modeOn);
+    presentBtn.classList.toggle('max-sm:hidden', editing);
+    textScale.setCompact(editing);
     printBtn.classList.toggle('max-sm:hidden', !saveBtn.hidden);
 
-    history.hidden = !modeOn;
+    history.hidden = !editing;
     for (const b of undoBtns) b.disabled = !canUndo;
     for (const b of redoBtns) b.disabled = !canRedo;
     paintSheetTabs();
     parts.paint();
     // Last, as it lays out what the others show in it.
-    strip.paint(modeOn);
+    strip.paint(editing);
   }
 
   /* The button of the edit mode. */
   function paintPen() {
-    penBtn.hidden = !(canEdit || canMark);
-    penEdit.hidden = canMark;
-    penMark.hidden = !canMark;
-    const mark = canArrange ? 'Mark up this PDF, or change its pages' : 'Mark up this PDF';
-    const label = modeOn ? 'Done' : canMark ? mark : 'Edit this document';
+    const { editing, rights, offers } = state;
+    penBtn.hidden = !canChange();
+    penEdit.hidden = rights.mark;
+    penMark.hidden = !rights.mark;
+    const mark = rights.arrange ? 'Mark up this PDF, or change its pages' : 'Mark up this PDF';
+    const label = editing ? 'Done' : rights.mark ? mark : 'Edit this document';
     // what to do with the page, where the strip has no room to say it
-    penBtn.title = modeOn ? `${label}. ${editHint(offers)}` : label;
+    penBtn.title = editing ? `${label}. ${editHint(offers)}` : label;
     penBtn.setAttribute('aria-label', label);
-    penBtn.setAttribute('aria-pressed', String(modeOn));
-    penIcon.classList.toggle('sm:hidden', modeOn);
-    penDone.hidden = !modeOn;
-    for (const c of ['sm:px-3', 'bg-primary', 'text-on-primary', 'border-transparent']) penBtn.classList.toggle(c, modeOn);
-    for (const c of ['border-outline', 'hover:bg-surface']) penBtn.classList.toggle(c, !modeOn);
+    penBtn.setAttribute('aria-pressed', String(editing));
+    penIcon.classList.toggle('sm:hidden', editing);
+    penDone.hidden = !editing;
+    for (const c of ['sm:px-3', 'bg-primary', 'text-on-primary', 'border-transparent']) penBtn.classList.toggle(c, editing);
+    for (const c of ['border-outline', 'hover:bg-surface']) penBtn.classList.toggle(c, !editing);
   }
 
   /** The page adds, removes and moves sheets: a workbook, no csv. */
-  const takesSheets = () => offers.calls.includes('insertSheet');
+  const takesSheets = () => state.offers.calls.includes('insertSheet');
 
   function paintSheetTabs() {
-    const changeable = takesSheets() && modeOn;
-    sheetTabs.paint(offers.sheet ? { names: sheetNames, current: pageIndex, changeable } : null);
+    const { offers, sheets, index, editing } = state;
+    sheetTabs.paint(offers.sheet ? { names: sheets, current: index, changeable: editing && takesSheets() } : null);
   }
 
   /* A cell still open is taken first: its editor would stay over the other sheet. */
@@ -585,15 +566,15 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   function setMode(on: boolean) {
     showAlert(null);
-    if (canMark) {
-      modeOn = on;
+    if (state.rights.mark) {
+      state.editing = on;
       if (!on) strip.disarmMarks();
       paintChrome();
-    } else if (canEdit) {
+    } else if (state.rights.edit) {
       call(on ? 'editing.enable' : 'editing.disable');
       // A sheet computes its formula cells in the page. The module loads now,
       // so that the first edit does not wait for it.
-      if (on && offers.sheet) call('editing.loadFormulas');
+      if (on && state.offers.sheet) call('editing.loadFormulas');
     }
     if (on && inFront()) frame.focus();
   }
@@ -612,7 +593,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
     // From the slide the edits act on, which need not be the top one in view.
     const stays = frame.watch();
-    const from = modeOn ? ask('editing.currentSlide').catch(() => null) : Promise.resolve(null);
+    const from = state.editing ? ask('editing.currentSlide').catch(() => null) : Promise.resolve(null);
     void from.then((slide) => {
       if (!stays()) return;
       if (typeof slide === 'number') call('presentation.start', slide);
@@ -638,10 +619,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   /* The bytes of the document with every change of the page. */
-  async function collect() {
-    if (!currentDoc) throw new Error('No document is open.');
-    return canMark ? changes.collectMarks(currentDoc) : changes.collectEdits(currentDoc, offers.sheet, savePassword);
-  }
+  const collect = (from: Session) => from.collect(state.rights.mark, state.offers.sheet);
 
   /*
     Writes the document to its file, or to a new file for "Save As" and for a
@@ -656,13 +634,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     picked it.
   */
   async function saveDocument(as = false): Promise<boolean> {
-    if (!currentDoc || !source || !(canEdit || canMark)) return false;
-    const doc = currentDoc;
+    const mine = session;
+    if (!mine || !canChange()) return false;
     showAlert(null);
     let picked: string | null = null;
-    if (as || !source.path) {
-      picked = await platform.pickSaveTarget(source.path ?? source.name, extensionOf(source.name));
-      if (!picked || currentDoc !== doc) return false;
+    const { name, path } = mine.source();
+    if (as || !path) {
+      picked = await platform.pickSaveTarget(path ?? name, extensionOf(name));
+      if (!picked || session !== mine) return false;
       if (await pane?.isOpen(picked)) {
         showAlert(`${platform.baseName(picked)} is open too. Close it first, or pick another name.`);
         return false;
@@ -670,38 +649,37 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
     const save = async () => {
       // The save before this one can have changed the path.
-      const target = picked ?? source?.path;
-      if (currentDoc !== doc || !target) return false;
-      if (!picked && (await fileChanged(target))) {
-        if (currentDoc === doc) leaveFile();
+      const target = picked ?? mine.source().path;
+      if (session !== mine || !target) return false;
+      if (!picked && (await fileChanged(mine, target))) {
+        if (session === mine) leaveFile(mine);
         return false;
       }
-      return currentDoc === doc && writeTo(target);
+      return session === mine && writeTo(mine, target);
     };
     return (await alone(save)) ?? false;
   }
 
-  async function writeTo(target: string): Promise<boolean> {
-    if (!source) return false;
-    const doc = currentDoc;
+  async function writeTo(mine: Session, target: string): Promise<boolean> {
+    const { changes } = mine;
     saveBtn.disabled = true;
     await nextFrame();
     try {
-      const { bytes, recalc, written } = await collect();
+      const { bytes, recalc, written } = await collect(mine);
       await platform.writeFile(target, bytes);
-      if (currentDoc !== doc) return false;
-      source = { bytes, name: platform.baseName(target), path: target };
+      if (session !== mine) return false;
+      mine.savedAs(bytes, platform.baseName(target), target);
       rememberRecent(target);
-      showName();
+      showName(mine.source());
       written();
       // The file has the changes, so the checkpoint goes. What was typed while
       // the file was written starts the next one.
       autosave.forget();
       if (changes.dirty()) keepSoon();
       const now = await platform.fileOrigin(target);
-      if (currentDoc !== doc) return false;
-      source.origin = now;
-      if (!canMark) {
+      if (session !== mine) return false;
+      mine.setOrigin(now);
+      if (!state.rights.mark) {
         // The file is written: a render that fails leaves the old page.
         if (changes.isBehind()) await renderAgain().catch((e) => console.warn(e));
         showUncomputed(recalc);
@@ -710,9 +688,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       }
       return true;
     } catch (e: any) {
-      if (currentDoc !== doc) return false;
+      if (session !== mine) return false;
       const detail = e?.message || e?.name || String(e) || 'Unknown error.';
-      showAlert(`${source.name} could not be saved: ${detail} Your changes are still here.`);
+      showAlert(`${mine.source().name} could not be saved: ${detail} Your changes are still here.`);
       return false;
     } finally {
       paintChrome();
@@ -732,20 +710,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let dropping: Promise<unknown> = Promise.resolve();
   const drop = (id: string) => (dropping = platform.dropCheckpoint(id).catch((e) => console.warn(e)));
 
-  /** What a checkpoint of the document as it is now is made from, and what is
-      kept beside it. Null where that is in flux. */
-  async function snapshot() {
-    const from = opened;
-    const { logs, applied } = canMark ? { logs: [], applied: 0 } : await changes.logs();
-    const marks: string | null = canMark ? await ask('annotation.getAnnotations') : null;
-    const position = await ask('getPosition').catch(() => null);
-    if (!from || from !== opened || !source || (canMark && !marks)) return null;
-    const { name, path, origin = null } = source;
-    const content: CheckpointSource = { name, base: from.base, blank: from.blank, logs, applied, marks, password: savePassword };
-    return { content, about: { name, kind, path, origin, position } };
-  }
-
-  type Snapshot = NonNullable<Awaited<ReturnType<typeof snapshot>>>;
+  const snapshot = async () => (await session?.snapshot(state.rights.mark)) ?? null;
 
   /** False where the engine refused some of the changes. */
   async function keepSnapshot(id: string, { content, about }: Snapshot, time: number) {
@@ -775,7 +740,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   });
 
   function keepSoon() {
-    if (changes.dirty()) autosave.changed();
+    if (isDirty()) autosave.changed();
     else autosave.forget();
   }
 
@@ -789,10 +754,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const stop = (message: string | null) => {
       keptId = null;
       stay();
-      if (currentDoc) showAlert(message);
+      if (session) showAlert(message);
       else return failed(message ?? '', '');
     };
-    const mine = opening;
+    const { signal: current } = opening;
     // Another window can have it, since the list was painted.
     if (!(await platform.holdCheckpoint(kept.id))) return stop(null);
     let bytes: Uint8Array;
@@ -805,27 +770,27 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
     const now = kept.path ? await platform.fileOrigin(kept.path) : null;
     // Closed meanwhile.
-    if (mine !== opening) return void platform.freeCheckpoint(kept.id);
+    if (current.aborted) return void platform.freeCheckpoint(kept.id);
     const changed = now !== null && !sameOrigin(kept.origin, now);
     // Without its original, a save asks for a place too.
     const path = changed || !now ? null : kept.path;
-    await openSafely({ bytes, name: kept.name, path, origin: kept.origin }, null, [], kept);
-    if (changed && changes.dirty()) sayChanged();
+    await open({ bytes, name: kept.name, path, origin: kept.origin }, { kept, position: kept.position });
+    if (changed && session && isDirty()) sayChanged(session);
   }
 
   /** Whether the file is another one than was opened or last saved. */
-  async function fileChanged(path: string) {
+  async function fileChanged(mine: Session, path: string) {
     const now = await platform.fileOrigin(path);
-    const known = source?.origin ?? null;
+    const known = mine.source().origin ?? null;
     return now !== null && known !== null && !sameOrigin(known, now);
   }
 
   /* The file belongs to another program now, so a save asks for a place. */
-  function leaveFile() {
-    source = { ...source!, path: null };
-    showName();
+  function leaveFile(mine: Session) {
+    mine.leaveFile();
+    showName(mine.source());
     paintChrome();
-    sayChanged();
+    sayChanged(mine);
   }
 
   const sameOrigin = (a: platform.Origin | null, b: platform.Origin | null) =>
@@ -861,9 +826,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* The file that just opened has a checkpoint. */
   async function offerKept(path: string) {
-    const doc = currentDoc;
+    const mine = session;
     const kept = (await platform.checkpoints().catch(() => [])).find((c) => c.path === path);
-    if (!kept || currentDoc !== doc || changes.dirty()) return;
+    if (!kept || session !== mine || isDirty()) return;
     showAlert(`Unsaved changes from ${at(kept.time)} were kept.`, 'warn', [
       ['Restore', () => void restore(kept)],
       [
@@ -882,32 +847,32 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   */
   async function mayGo(): Promise<boolean> {
     if (moving) return false;
-    const doc = currentDoc;
-    if (!doc) return true;
+    const mine = session;
+    if (!mine) return true;
     // What was typed while a save ran is asked about again.
-    while (changes.dirty() || !(await holdToGo())) {
-      if (currentDoc !== doc) return false;
+    while (isDirty() || !(await holdToGo(mine))) {
+      if (session !== mine) return false;
       pane?.onAsk();
-      const answer = await platform.askToSave(source?.name ?? 'This document', canEdit || canMark);
-      if (answer === 'cancel' || moving || currentDoc !== doc) return false;
+      const answer = await platform.askToSave(mine.source().name, canChange());
+      if (answer === 'cancel' || moving || session !== mine) return false;
       if (answer === 'discard') {
         discarded = root.inert = true;
         return true;
       }
       if (!(await saveDocument())) return false;
     }
-    return currentDoc === doc;
+    return session === mine;
   }
 
   /* Stops the input of a document that is about to go. False where it has
      changes, also in a cell that is still open, and it goes on. */
-  async function holdToGo() {
+  async function holdToGo({ changes }: Session) {
     const focused = frame.hasFocus();
     root.inert = true;
     let clean = true;
-    if (modeOn && canEdit) {
+    if (state.editing && state.rights.edit) {
       clean = !(await changes.pageHasEdits());
-    } else if (modeOn) {
+    } else if (state.editing) {
       // Its answer comes after what the page had to say before.
       await ask('getPosition').catch(() => null);
     }
@@ -924,77 +889,44 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   function teardown() {
+    opening.abort();
     // One that did not get to the screen is still there to restore.
     if (restoring) autosave.leave();
     else autosave.forget();
-    stay();
     restoring = false;
-    opening++;
-    keeper.stop();
     keptId = null;
-    passwordAnswer?.(null);
-    passwordAnswer = null;
-    savePassword = null;
-    changes = newChanges();
-    modeOn = false;
-    canEdit = false;
-    canMark = false;
-    editOnReady = false;
-    canUndo = false;
-    canRedo = false;
+    parents = [];
+    stay();
+    keeper.stop();
+    session?.close();
+    session = null;
+    state = newState();
+    frame.clear();
     search.offer(false);
-    offers = NO_OFFERS;
     strip.reset();
-    canArrange = false;
-    canPresent = false;
-    isDrawing = false;
     paintPresenting(false);
     textScale.show(null);
     textScale.close();
-    positionOnReady = null;
-    spreadsheet = false;
-    sheetNames = [];
-    pageIndex = 0;
-    opened = null;
-    partKind = null;
     parts.close();
     showAlert(null);
     showStale(0);
-    void currentDoc?.close().catch(() => {});
-    currentDoc = null;
-    source = null;
-    isArchive = false;
-    parents = [];
-    entryOnReady = null;
     upBtn.hidden = true;
-    frame.clear();
     zoomBar.hidden = true;
     cutNote.hidden = true;
     paintChrome();
   }
 
-  /*
-    Shows the document in a new frame: its "document" view, or the only one of
-    a file that has none. A workbook has a view per sheet after it, which names
-    the tabs.
-  */
+  /* Shows the document in a new frame. With `ready` it can still stay as it is. */
   async function render(ready?: () => Promise<boolean>) {
-    if (!currentDoc) return;
-    const doc = currentDoc;
-    const views = await doc.listViews();
-    if (!views.length) throw new Error('The document has nothing to show.');
-    const whole = Math.max(0, views.findIndex((v) => v.name === 'document'));
-    const html = (await doc.render(views[whole].index)).html;
-    if (currentDoc !== doc || (ready && !(await ready()))) return;
-    sheetNames = spreadsheet ? views.filter((_, i) => i !== whole).map((v) => v.name) : [];
-    editOnReady = modeOn || editOnReady;
-    modeOn = false;
+    const mine = session;
+    if (!mine) return;
+    const { html, sheets, cuts } = await mine.render();
+    if (session !== mine || (ready && !(await ready()))) return;
+    state.resume.editing ||= state.editing;
+    Object.assign(state, { sheets, cuts, editing: false, canUndo: false, canRedo: false });
     strip.showInTable(false);
-    canUndo = false;
-    canRedo = false;
     showStale(0);
-    changes.rendered();
-    cuts = new Map(views.map((v, i) => [i === whole ? '' : v.name, v.sheetCut]));
+    mine.changes.rendered();
     showSheetCut();
     paintChrome();
     frame.mount(html);
@@ -1005,20 +937,20 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     where the reader was once it reports in.
   */
   async function renderAgain() {
-    const doc = currentDoc;
-    const position = await ask('getPosition').catch(() => null);
+    const mine = session;
+    const position = await mine?.position();
     // Not over another document, nor over something typed meanwhile.
-    if (currentDoc !== doc || changes.inPage()) return;
+    if (!mine || session !== mine || mine.changes.inPage()) return;
     await render(async () => {
-      if (!(await holdStill()) || currentDoc !== doc) return false;
-      positionOnReady = position;
+      if (!(await holdStill(mine)) || session !== mine) return false;
+      state.resume.position = position;
       return true;
     });
   }
 
   /* Stops the input of a page without changes, for another to take its place.
      False where there are changes: they stay, and the page goes on. */
-  async function holdStill() {
+  async function holdStill({ changes }: Session) {
     if (!frame.isMounted()) return false;
     const goOn = frame.hold();
     if (!(await changes.pageHasEdits())) return true;
@@ -1039,7 +971,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     else if (strip.closeTopmost()) return;
     else if (search.isOpen()) search.close();
     else if (textScale.isOpen()) textScale.close();
-    else if (modeOn) setMode(false);
+    else if (state.editing) setMode(false);
   }
 
   /*
@@ -1048,55 +980,58 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   */
   async function onReady(page: any) {
     const stays = frame.watch();
-    canEdit = canEdit && page?.editing?.editable === true;
-    const calls: string[] = canEdit ? page.editing.gestures : [];
+    const { rights, resume } = state;
+    const edit = rights.edit && page?.editing?.editable === true;
+    const calls: string[] = edit ? page.editing.gestures : [];
     const [zoom, shown, scale, layouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
-      spreadsheet ? ask('getPage').catch(() => 0) : 0,
+      session?.opened.parts === 'sheet' ? ask('getPage').catch(() => 0) : 0,
       page?.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
     if (!stays()) return;
 
-    canMark = canMark && page?.annotation === true;
-    offers = {
+    const mark = rights.mark && page?.annotation === true;
+    state.rights = {
+      edit,
+      mark,
+      arrange: rights.arrange && mark,
+      present: rights.present && page?.presentation === true,
+    };
+    state.offers = {
       calls,
       formats: calls.includes('format') ? page.editing.formats : [],
       sheet: page?.sheets === true,
       slideLayouts: Array.isArray(layouts) ? layouts.map(String) : [],
-      drawing: isDrawing,
-      marks: canMark,
+      drawing: session?.opened.drawing === true,
+      marks: mark,
     };
-    strip.offer(offers);
-    pageIndex = Number(shown) || 0;
-    canArrange = canArrange && canMark;
-    canPresent = canPresent && page?.presentation === true;
+    state.index = Number(shown) || 0;
+    strip.offer(state.offers);
     textScale.show(typeof scale === 'number' ? scale : null);
     search.offer(page?.search === true);
     paintZoom(Number(zoom) || 1);
     zoomBar.hidden = false;
     paintChrome();
     void parts.refresh();
-    if (editOnReady && canEdit) setMode(true);
+    state.resume = newState().resume;
+    if (resume.editing && edit) setMode(true);
     // after the mode, which takes the last message away
     showRefused();
-    editOnReady = false;
-    if (positionOnReady) call('setPosition', positionOnReady);
-    positionOnReady = null;
-    if (entryOnReady !== null) {
+    if (resume.position) call('setPosition', resume.position);
+    if (resume.entry !== null) {
       frame.focus();
-      frame.focusEntry(entryOnReady);
-      entryOnReady = null;
+      frame.focusEntry(resume.entry);
     }
     readyHook?.();
   }
 
   function takeSheetNames(names: unknown) {
     if (!Array.isArray(names) || !names.length) return;
-    sheetNames = names.map(String);
+    state.sheets = names.map(String);
     showSheetCut();
     paintChrome();
-    if (partKind === 'sheet') void parts.refresh();
+    if (session?.opened.parts === 'sheet') void parts.refresh();
   }
 
   /* The page owns the wording; the window decides what a reader sees. */
@@ -1109,22 +1044,22 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         paintZoom(Number(detail?.zoom) || 1);
         break;
       case 'editModeChange':
-        modeOn = detail?.editing === true;
+        state.editing = detail?.editing === true;
         if (detail?.reason) showAlert(REFUSALS[detail.reason] ?? detail.message, 'warn');
         paintChrome();
         break;
       case 'editChange':
-        changes.reportEdits(detail?.dirty === true);
-        canUndo = detail?.canUndo === true;
-        canRedo = detail?.canRedo === true;
+        session?.changes.reportEdits(detail?.dirty === true);
+        state.canUndo = detail?.canUndo === true;
+        state.canRedo = detail?.canRedo === true;
         // An undo can bring back a sheet, or take one.
         if (takesSheets()) ask('editing.sheetNames').then(takeSheetNames, () => {});
-        if (partKind === 'slide') parts.refreshSoon();
+        if (session?.opened.parts === 'slide') parts.refreshSoon();
         keepSoon();
         paintChrome();
         break;
       case 'pageChange':
-        pageIndex = Number(detail?.page) || 0;
+        state.index = Number(detail?.page) || 0;
         parts.showCurrent();
         showSheetCut();
         paintSheetTabs();
@@ -1156,9 +1091,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       case 'annotationChange':
         // `count` only says whether something is pending. After an erase it
         // can be 0 with an undo left.
-        changes.reportMarks(Number(detail?.count) > 0);
-        canUndo = detail?.canUndo === true;
-        canRedo = detail?.canRedo === true;
+        session?.changes.reportMarks(Number(detail?.count) > 0);
+        state.canUndo = detail?.canUndo === true;
+        state.canRedo = detail?.canRedo === true;
         void parts.refresh();
         keepSoon();
         paintChrome();
@@ -1184,207 +1119,57 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     call('setZoom', value);
   }
 
-  function typeInfo(fileType: number | undefined) {
-    return fileType === undefined ? undefined : backend.fileTypes().find((t) => t.fileType === fileType);
-  }
-
-  /* Whether a checkpoint is still of the kind it was made of. A damaged one can
-     pass as plain text. Edits can turn a csv into plain text, so any text will
-     do for a text. */
-  function sameKind(kind: string | undefined, info: ReturnType<typeof typeInfo>) {
-    if (!kind || info?.mimeTypes?.[0] === kind) return true;
-    const text = backend.enums().FileCategory.text;
-    return info?.category === text && backend.fileTypes().some((t) => t.category === text && t.mimeTypes?.[0] === kind);
-  }
-
-  /* The type a file name states by its ending. */
-  function typeNamed(name: string) {
-    const ext = extensionOf(name);
-    return backend.fileTypes().find((t) => t.capabilities?.translateHtml && t.extensions?.includes(ext));
-  }
-
-  function blankType(name: string): number | undefined {
-    const ext = extensionOf(name);
-    return backend.fileTypes().find((t) => t.capabilities?.create && t.extensions?.includes(ext))?.fileType;
-  }
-
   /** Whether documents follow the dark mode of the system. */
   let darken = darkenDocuments.get();
 
-  /*
-    Opens a source in this window. `knownPassword` is the password from an
-    earlier open of the same file, for a render again. `trail` is the archives
-    it comes from, the innermost last.
-  */
-  async function open(src: Source, knownPassword: string | null = null, trail: Source[] = [], kept?: platform.Checkpoint) {
+  /* Opens a file in this window. */
+  async function open(src: Source, { password = null, kept, position = null, entry, ...how }: OpenHow = {}) {
     teardown();
+    opening = new AbortController();
+    const { signal: current } = opening;
+    parents = how.parents ?? [];
     keptId = kept?.id ?? null;
+    restoring = kept !== undefined;
     autosave.opened();
-    if (kept) {
-      autosave.adopt(kept.id, () => void platform.freeCheckpoint(kept.id));
-      restoring = true;
-    }
-    const mine = opening;
-    const gone = () => mine !== opening;
-    parents = trail;
+    if (kept) autosave.adopt(kept.id, () => void platform.freeCheckpoint(kept.id));
     busy = true;
-    setBusy('Starting the engine…');
-
     try {
-      await backend.load();
+      const request = { name: src.name, bytes: src.bytes, password, darken, textScale: keptTextScale() };
+      const opened = await openDocument(backend, request, current, {
+        busy: setBusy,
+        askPassword: (wrong) => askPassword(src.name, wrong, current),
+      });
+      session = createSession(opened, src, frame, { editing: () => state.editing, handedOver: keepSoon });
+      if (kept && !isStill(backend, kept.kind, opened.mimeType)) throw new OpenError(NOT_RESTORED, '');
+      state.rights = opened.rights;
+      state.resume = { editing: !src.bytes, position, entry: entry ?? null };
+      await setBusy(`Rendering ${src.name}…`);
+      current.throwIfAborted();
+      await showFirst(src);
+      current.throwIfAborted();
     } catch (e: any) {
-      if (gone()) return;
-      const detail = [e?.name, e?.message].filter(Boolean).join(': ');
-      return failed('The engine could not start', detail || 'Unknown error.');
+      if (current.aborted) return;
+      if (e instanceof OpenError) return failed(e.message, e.detail);
+      return failed(
+        `${src.name} could not be opened`,
+        e?.message ? String(e.message) : 'Something went wrong in the viewer.',
+      );
     }
-
-    if (gone()) return;
-    setBusy(`Opening ${src.name}…`);
-    await nextFrame();
-
-    const enums = backend.enums();
-    const blank = src.bytes ? undefined : blankType(src.name);
-    // Only to look the type up: `open` detects for itself, from the same bytes
-    // and name. The name is what tells markdown from plain text.
-    let detected: number | undefined;
-    if (src.bytes) {
-      try {
-        detected = (await backend.detect(src.bytes, src.name)).at(-1);
-      } catch {
-        detected = undefined;
-      }
+    if (kept) {
+      restoring = false;
+      session.changes.markRestored();
+      paintChrome();
     }
-    if (gone()) return;
-    let info = typeInfo(src.bytes ? detected : blank);
-    // An encrypted Office file does not say what is inside, so its name does
-    // until the password opens it.
-    if (info?.capabilities?.decrypt && !info.capabilities.translateHtml) info = typeNamed(src.name) ?? info;
-    let editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
+    busy = false;
+    if (!src.path) return;
+    rememberRecent(src.path);
+    if (!kept) void offerKept(src.path);
+  }
 
-    const scheme = darken && info?.capabilities?.colorScheme ? enums.HtmlColorScheme.system : enums.HtmlColorScheme.light;
-    const options: OpenOptions = {
-      lazyLayout: true,
-      editable: editableFormat,
-      editingScope: enums.HtmlEditingScope.document,
-      spreadsheetCellLimit: SHEET_CELL_BUDGET,
-      spreadsheetLimit: SHEET_LIMIT,
-      textDocumentMargin: true,
-      hostOrigin: location.origin,
-      pdfAnnotationMarkOnSelection: true,
-      pdfEnforcePermissions: true,
-      colorScheme: scheme,
-      name: src.name,
-    };
-    // A workbook shows one sheet at a time, under the tabs.
-    spreadsheet = info?.documentType === enums.DocumentType?.spreadsheet;
-    const single = enums.HtmlPageLayout?.single;
-    if (spreadsheet && single !== undefined) options.pageLayout = single;
-    // A text document opens at the size the reader picked last, so it is laid
-    // out once. Other formats have no text size and ignore it.
-    const scale = keptTextScale();
-    if (scale !== 1) options.textScale = scale;
-
-    opened = { base: src.bytes, blank, options };
-    let doc: OpenDocument;
+  /* The document takes the place of the panel. */
+  async function showFirst(src: Source) {
     try {
-      if (src.bytes) {
-        // The engine takes its own copy, and the window keeps these bytes for
-        // a print and for a render again.
-        doc = await backend.open(src.bytes.slice(), options);
-      } else if (blank !== undefined) {
-        doc = await backend.create(blank, options);
-        editOnReady = true;
-      } else {
-        throw new Error('This engine cannot make that type of document.');
-      }
-    } catch (e) {
-      if (gone()) return;
-      const [msg, detail] = friendlyError(e, src.name);
-      return failed(msg, detail);
-    }
-    if (gone()) return void doc.close();
-    currentDoc = doc;
-    source = src;
-    isArchive = info?.category === enums.FileCategory.archive;
-
-    let password: string | null = null;
-    if (await doc.isPasswordEncrypted()) {
-      let wrong = false;
-      for (;;) {
-        password = knownPassword ?? (await askPassword(src.name, wrong));
-        knownPassword = null;
-        // Who closed it has the window now.
-        if (password === null || gone()) return;
-        setBusy(`Decrypting ${src.name}…`);
-        await nextFrame();
-        if (gone()) return;
-        try {
-          await doc.decrypt(password);
-          break;
-        } catch (e: any) {
-          if (gone()) return;
-          if (e?.name !== 'WrongPassword') {
-            const [msg, detail] = friendlyError(e, src.name);
-            return failed(msg, detail);
-          }
-          wrong = true;
-        }
-      }
-    }
-    if (gone()) return;
-    savePassword = password;
-    // The name said something else than what is inside, so the file opens again
-    // with the options for that.
-    if (password !== null && doc.fileType !== info?.fileType) {
-      info = typeInfo(doc.fileType);
-      editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
-      currentDoc = null;
-      void doc.close();
-      spreadsheet = info?.documentType === enums.DocumentType?.spreadsheet;
-      const again = { ...options, editable: editableFormat };
-      if (spreadsheet && single !== undefined) again.pageLayout = single;
-      else delete again.pageLayout;
-      opened = { ...opened, options: again };
-      doc = await backend.open(src.bytes!.slice(), again);
-      if (gone()) return void doc.close();
-      currentDoc = doc;
-      await doc.decrypt(password);
-    }
-    if (kept && !sameKind(kept.kind, info)) return failed(NOT_RESTORED, '');
-    kind = info?.mimeTypes?.[0];
-    const markableFormat = Boolean(info?.capabilities?.annotate);
-
-    const answers = async (question: () => Promise<boolean>) => {
-      try {
-        return (await question()) === true;
-      } catch {
-        return false;
-      }
-    };
-    canEdit = editableFormat && (await answers(async () => (await doc.isEditable()) && (await doc.isSavable(password !== null))));
-    canMark =
-      markableFormat &&
-      (await answers(async () => (await doc.isAnnotatable()) && (await doc.permissions())?.modifyAnnotations !== false));
-    // A pdf can refuse a change to its pages and still take marks. Either
-    // permission lets a reader rearrange them.
-    canArrange =
-      canMark &&
-      (await answers(async () => {
-        const allowed = await doc.permissions();
-        return !allowed || allowed.assemble || allowed.modifyContents;
-      }));
-    const documentType = (await doc.meta().catch(() => ({}) as Record<string, unknown>)).documentType;
-    if (gone()) return;
-    canPresent = documentType === 'presentation';
-    isDrawing = documentType === 'drawing';
-    partKind = markableFormat ? 'page' : canPresent ? 'slide' : spreadsheet ? 'sheet' : null;
-
-    setBusy(`Rendering ${src.name}…`);
-    await nextFrame();
-    if (gone()) return;
-
-    try {
-      showName();
+      showName(src);
       const up = parents.at(-1);
       upBtn.hidden = !up;
       if (up) {
@@ -1393,35 +1178,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       }
       showResult(true);
       await render();
-      if (gone()) return;
-      if (kept) {
-        restoring = false;
-        changes.markRestored();
-        positionOnReady = kept.position;
-        paintChrome();
-      }
     } catch (e) {
-      if (gone()) return;
-      const [msg, detail] = friendlyError(e, src.name);
-      return failed(msg, detail);
-    }
-    busy = false;
-    if (src.path) rememberRecent(src.path);
-    if (src.path && !kept) void offerKept(src.path);
-  }
-
-  async function openSafely(
-    src: Source,
-    knownPassword: string | null = null,
-    trail: Source[] = [],
-    kept?: platform.Checkpoint,
-  ) {
-    const mine = opening + 1;
-    try {
-      await open(src, knownPassword, trail, kept);
-    } catch (e: any) {
-      if (mine !== opening) return;
-      await failed(`${src.name} could not be opened`, e?.message ? String(e.message) : 'Something went wrong in the viewer.');
+      throw openErrorOf(e, src.name);
     }
   }
 
@@ -1450,19 +1208,19 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     panel does not take the way back.
   */
   async function openEntry(path: string, save: boolean, label: string) {
-    const doc = currentDoc;
-    const archive = source;
+    const mine = session;
     // One at a time: a double click is two clicks.
-    if (!doc || !archive || readingEntry) return;
+    if (!mine || readingEntry) return;
+    const archive = mine.source();
     const inline = path.startsWith('data:');
     const name = inline ? label || 'download' : path.slice(path.lastIndexOf('/') + 1) || path;
     let bytes: Uint8Array;
     readingEntry = true;
     try {
       try {
-        bytes = inline ? inlineEntry(path) : (await doc.read(path)).bytes;
+        bytes = inline ? inlineEntry(path) : (await mine.opened.doc.read(path)).bytes;
       } catch (e: any) {
-        if (currentDoc === doc) showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
+        if (session === mine) showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
         return;
       }
       if (save) {
@@ -1475,22 +1233,17 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         }
         return;
       }
-      let detected: number | undefined;
-      try {
-        detected = (await backend.detect(bytes, name)).at(-1);
-      } catch {
-        detected = undefined;
-      }
+      const type = await detectType(backend, bytes, name);
       // The archive may have gone while the engine read.
-      if (currentDoc !== doc) return;
-      if (!typeInfo(detected)?.capabilities?.translateHtml) {
+      if (session !== mine) return;
+      if (!type?.capabilities?.translateHtml) {
         showAlert(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
         return;
       }
     } finally {
       readingEntry = false;
     }
-    await openSafely({ bytes, name, path: null }, null, [...parents, { ...archive, entry: path }]);
+    await open({ bytes, name, path: null }, { parents: [...parents, { ...archive, entry: path }] });
   }
 
   /* Back to the archive the open document came from. */
@@ -1504,18 +1257,19 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function backToArchive(error?: string) {
     const up = parents.at(-1);
     if (!up) return;
-    await openSafely(up, null, parents.slice(0, -1));
-    if (!isArchive || source?.bytes !== up.bytes) return;
-    entryOnReady = up.entry ?? null;
-    if (error) showAlert(error);
+    await open(up, { parents: parents.slice(0, -1), entry: up.entry });
+    // It can fail too, or be overtaken.
+    if (error && session?.source() === up) showAlert(error);
   }
 
   async function openPath(path: string, position: unknown = null): Promise<void> {
     const name = platform.baseName(path);
     if (elsewhere) return elsewhere.open((v) => v.openPath(path, position), name, path);
     showResult(false);
-    setBusy(`Reading ${name}…`);
-    const mine = ++opening;
+    void setBusy(`Reading ${name}…`);
+    opening.abort();
+    opening = new AbortController();
+    const { signal: current } = opening;
     let bytes: Uint8Array;
     let origin: platform.Origin | null;
     try {
@@ -1524,12 +1278,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       bytes = await platform.readFile(path);
     } catch (e: any) {
       forgetRecent(path);
-      if (mine !== opening) return;
+      if (current.aborted) return;
       return failed(`${name} could not be read`, String(e?.message ?? e));
     }
-    if (mine !== opening) return;
-    await openSafely({ bytes, name, path, origin });
-    if (position && mine + 1 === opening) positionOnReady = position;
+    if (current.aborted) return;
+    await open({ bytes, name, path, origin }, { position });
   }
 
   async function pickAndOpen() {
@@ -1546,7 +1299,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   async function openBlank(name: string): Promise<void> {
     if (elsewhere) return elsewhere.open((v) => v.openBlank(name), name);
-    await openSafely({ bytes: null, name, path: null });
+    await open({ bytes: null, name, path: null });
   }
 
   /*
@@ -1554,27 +1307,27 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     has changes, else its file and the place. Null where it has to stay.
   */
   async function handOver(): Promise<Moved | null> {
-    if (busy || moving || !currentDoc || !source) return null;
-    const { name } = source;
+    const mine = session;
+    if (busy || moving || !mine) return null;
     const focused = frame.hasFocus();
     // It takes no input from here, so nothing is left behind.
     moving = root.inert = true;
     try {
-      return (await alone(readyToGo)) ?? null;
+      return (await alone(() => readyToGo(mine))) ?? null;
     } catch (e: any) {
       moving = root.inert = false;
       if (focused) frame.focus();
-      showAlert(`${name} could not move to another window. ${e?.message ?? e}`);
+      showAlert(`${mine.source().name} could not move to another window. ${e?.message ?? e}`);
       return null;
     }
   }
 
-  async function readyToGo(): Promise<Moved> {
-    const { name, path, bytes, origin } = source!;
-    const position = await ask('getPosition').catch(() => null);
+  async function readyToGo(mine: Session): Promise<Moved> {
+    const { name, path, bytes, origin } = mine.source();
+    const position = await mine.position();
     // A cell that is still open has a change the page did not report yet.
-    const open = modeOn && canEdit && (await changes.pageHasEdits());
-    if (!changes.dirty() && !open) {
+    const open = state.editing && state.rights.edit && (await mine.changes.pageHasEdits());
+    if (!isDirty() && !open) {
       // The other window reads the file, so it has to be the one shown here.
       const now = path && (await platform.fileOrigin(path).catch(() => null));
       if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
@@ -1605,31 +1358,29 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     changes here too, they stay, and a save asks for another place.
   */
   async function lookAgain() {
-    const doc = currentDoc;
-    const from = source;
-    if (busy || moving || !doc || !from?.path) return;
+    const mine = session;
+    const from = mine?.source();
+    if (busy || moving || !mine || !from?.path) return;
     const now = await platform.fileOrigin(from.path);
     if (!now || !from.origin || sameOrigin(from.origin, now)) return;
     const bytes = await platform.readFile(from.path).catch(() => null);
-    if (!bytes || currentDoc !== doc || source !== from || busy) return;
-    if (!(await reopen({ ...from, bytes, origin: now })) && currentDoc === doc) leaveFile();
+    if (!bytes || session !== mine || mine.source() !== from || busy) return;
+    if (!(await reopen(mine, { ...from, bytes, origin: now })) && session === mine) leaveFile(mine);
   }
 
   /* Opens `from` in the place of the document, where the reader was. False
      where the document has changes, also in a cell that is still open: it stays. */
-  async function reopen(from: Source): Promise<boolean> {
-    const doc = currentDoc;
-    const position = frame.isMounted() ? await ask('getPosition').catch(() => null) : null;
-    if (currentDoc !== doc || changes.dirty()) return false;
-    if (canEdit && frame.isMounted() && !(await holdStill())) return false;
-    if (currentDoc !== doc) return false;
-    await openSafely(from, savePassword, parents);
-    if (currentDoc && source === from) positionOnReady = position;
+  async function reopen(mine: Session, from: Source): Promise<boolean> {
+    const position = frame.isMounted() ? await mine.position() : null;
+    if (session !== mine || isDirty()) return false;
+    if (state.rights.edit && frame.isMounted() && !(await holdStill(mine))) return false;
+    if (session !== mine) return false;
+    await open(from, { password: mine.opened.password, parents, position });
     return true;
   }
 
-  function sayChanged() {
-    showAlert(`${source!.name} has changed since then. Save a copy to keep both.`, 'warn', [
+  function sayChanged(mine: Session) {
+    showAlert(`${mine.source().name} has changed since then. Save a copy to keep both.`, 'warn', [
       ['Save a copy', () => void saveDocument(true)],
     ]);
   }
@@ -1641,12 +1392,14 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     macOS not a frame inside one.
   */
   async function print() {
-    if (!currentDoc || !source) return;
-    const doc = currentDoc;
+    const mine = session;
+    if (!mine) return;
+    const { changes, opened } = mine;
+    const { name, bytes: file } = mine.source();
     showAlert(null);
     let printDoc: OpenDocument | null = null;
     try {
-      const bytes = changes.dirty() || !source.bytes ? (await alone(collect))!.bytes : source.bytes.slice();
+      const bytes = isDirty() || !file ? (await alone(() => collect(mine)))!.bytes : file.slice();
       if (changes.hasRefused()) {
         await renderAgain().catch((e) => console.warn(e));
         // else the new page says it, once it is ready
@@ -1657,22 +1410,21 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         lazyLayout: false,
         editable: false,
         textDocumentMargin: true,
-        spreadsheetCellLimit: SHEET_CELL_BUDGET,
-        spreadsheetLimit: SHEET_LIMIT,
+        ...SHEET_CAPS,
         colorScheme: enums.HtmlColorScheme.light,
-        name: source.name,
+        name,
       });
-      if (savePassword !== null && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(savePassword);
+      if (opened.password !== null && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(opened.password);
       // Of a workbook, only the sheet shown.
       const views = await printDoc.listViews();
       const view =
-        views.find((v) => v.name === (sheetNames[pageIndex] ?? 'document') && (!spreadsheet || v.name !== 'document')) ??
+        views.find((v) => v.name === (state.sheets[state.index] ?? 'document') && (opened.parts !== 'sheet' || v.name !== 'document')) ??
         views.find((v) => v.name === 'document') ??
         views[0];
       const html = (await printDoc.render(view.index)).html;
-      await platform.startPrint(source.name, withoutScripts(html));
+      await platform.startPrint(name, withoutScripts(html));
     } catch (e: any) {
-      if (currentDoc === doc) showAlert(`${source.name} could not be printed: ${e?.message ?? e}`);
+      if (session === mine) showAlert(`${name} could not be printed: ${e?.message ?? e}`);
     } finally {
       void printDoc?.close().catch(() => {});
       paintChrome();
@@ -1681,9 +1433,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* Renders the open document again, for a new colour scheme. */
   async function reload() {
-    if (!source || !currentDoc || moving) return;
-    const doc = currentDoc;
-    if ((await reopen({ ...source })) || currentDoc !== doc) return;
+    const mine = session;
+    if (!mine || moving) return;
+    if ((await reopen(mine, mine.source())) || session !== mine) return;
     showAlert('The new setting applies to the next document. Save this one first to see it here.', 'warn');
   }
 
@@ -1725,7 +1477,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     for (const c of DROP_ACTIVE) zone.classList.toggle(c, on);
   }
 
-  penBtn.addEventListener('click', () => setMode(!modeOn));
+  penBtn.addEventListener('click', () => setMode(!state.editing));
   saveBtn.addEventListener('click', () => void saveDocument());
   printBtn.addEventListener('click', () => void print());
 
@@ -1734,27 +1486,16 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /** Whether the pages, slides or sheets can be changed now. */
   function canChangeParts() {
-    if (!modeOn) return false;
-    if (partKind === 'page') return canMark && canArrange;
-    if (partKind === 'slide') return offers.slideLayouts.length > 0;
-    return partKind === 'sheet' && takesSheets();
-  }
-
-  /* The file in a second decode, with the changes so far where `edited`. */
-  async function decodeAgain(options: OpenOptions, edited: boolean) {
-    const { logs } = edited ? await changes.logs() : { logs: [] };
-    if (!opened) return null;
-    const { base, blank } = opened;
-    const { hostOrigin, pageLayout, textScale, ...shown } = opened.options;
-    const config = { ...shown, ...options };
-    const doc = base ? await backend.open(base.slice(), config) : await backend.create(blank!, config);
-    try {
-      if (await doc.isPasswordEncrypted()) await doc.decrypt(savePassword ?? '');
-      for (const log of logs) await applyLog(doc, log);
-      return doc;
-    } catch (e) {
-      void doc.close().catch(() => {});
-      throw e;
+    if (!state.editing) return false;
+    switch (session?.opened.parts) {
+      case 'page':
+        return state.rights.arrange;
+      case 'slide':
+        return state.offers.slideLayouts.length > 0;
+      case 'sheet':
+        return takesSheets();
+      default:
+        return false;
     }
   }
 
@@ -1767,11 +1508,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   async function moveSheet(step: number) {
     const to = (await ask('getPage')) + step;
-    if (to >= 0 && to < sheetNames.length) call('editing.moveSheet', { index: to });
+    if (to >= 0 && to < state.sheets.length) call('editing.moveSheet', { index: to });
   }
 
-  for (const b of undoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.undo' : 'editing.undo'));
-  for (const b of redoBtns) b.addEventListener('click', () => call(canMark ? 'annotation.redo' : 'editing.redo'));
+  for (const b of undoBtns) b.addEventListener('click', () => call(state.rights.mark ? 'annotation.undo' : 'editing.undo'));
+  for (const b of redoBtns) b.addEventListener('click', () => call(state.rights.mark ? 'annotation.redo' : 'editing.redo'));
 
   zoomInBtn.addEventListener('click', () => nudgeZoom(ZOOM_STEP));
   zoomOutBtn.addEventListener('click', () => nudgeZoom(1 / ZOOM_STEP));
@@ -1800,7 +1541,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         search.next(-1);
         break;
       case 'edit-mode':
-        if (canEdit || canMark) setMode(!modeOn);
+        if (canChange()) setMode(!state.editing);
         break;
       case 'zoom-in':
         nudgeZoom(ZOOM_STEP);
@@ -1887,7 +1628,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     /** The window closes. The checkpoint goes too, unless it has something
      *  that was neither saved nor discarded. */
     async forget() {
-      if (restoring || (changes.dirty() && !discarded)) autosave.leave();
+      if (restoring || (isDirty() && !discarded)) autosave.leave();
       else autosave.forget();
       await dropping;
     },
@@ -1905,37 +1646,37 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
           readyHook = resolve;
         });
         await step();
-        if (!currentDoc) throw new Error(trail.join(' > '));
+        if (!session) throw new Error(trail.join(' > '));
         await Promise.race([
           ready,
           new Promise((_, reject) => setTimeout(() => reject(new Error('the frame did not report')), 30000)),
         ]);
         readyHook = null;
       };
-      await shown(async () => openSafely({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, password));
-      const names = (sheetNames.length ? sheetNames : ['document']).join('|');
+      await shown(async () => open({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, { password }));
+      const names = (state.sheets.length ? state.sheets : ['document']).join('|');
       // An archive opens its first entry as a click on it does, and goes back.
       let entry = '';
-      if (isArchive && currentDoc) {
-        const listing = new DOMParser().parseFromString((await currentDoc.render(0)).html, 'text/html');
+      if (session?.opened.archive) {
+        const listing = new DOMParser().parseFromString((await session.opened.doc.render(0)).html, 'text/html');
         const first = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
         if (!first) throw new Error('the archive lists no entry');
-        const archive = source?.name;
+        const archive = session.source().name;
         await shown(() => openEntry(first, false, ''));
         if (parents.at(-1)?.name !== archive) throw new Error(`${first} did not open: ${trail.at(-1)}`);
-        entry = ` entry=${source?.name}`;
+        entry = ` entry=${session?.source().name}`;
         await shown(openParent);
-        if (source?.name !== archive || parents.length) throw new Error('the way back did not reach the archive');
+        if (session?.source().name !== archive || parents.length) throw new Error('the way back did not reach the archive');
       }
       let saved = '';
       // Only a document that the window would save.
-      if (saveTo && (canEdit || canMark)) {
-        const { bytes } = await collect();
+      if (saveTo && session && canChange()) {
+        const { bytes } = await collect(session);
         await platform.writeFile(saveTo, bytes);
         const back = await platform.readFile(saveTo);
         if (back.length !== bytes.length) throw new Error(`wrote ${bytes.length} bytes, read ${back.length}`);
         saved = ` saved=${bytes.length}B`;
-        if (savePassword !== null) {
+        if (session.opened.password !== null) {
           const copy = await backend.open(back, {});
           if (!(await copy.isPasswordEncrypted())) throw new Error('the copy has no password');
           await copy.decrypt(password ?? '');
@@ -1944,7 +1685,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         }
         saved += await smokeCheckpoint();
       }
-      return `${source?.name}: views=[${names}] editable=${canEdit} markable=${canMark} searchable=${search.isOffered()} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
+      return `${session?.source().name}: views=[${names}] editable=${state.rights.edit} markable=${state.rights.mark} searchable=${search.isOffered()} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
     },
   };
 }
