@@ -31,6 +31,8 @@ src/viewer/search.ts       the search strip
 src/viewer/text-scale.ts   the size of the text for reading
 src/viewer/picture.ts      a picked picture, made ready for the engine
 src/viewer/controls.ts     finds the controls of a pane, and places popups
+src/viewer/changes.ts      the unsaved changes of one document, and the bytes for a save
+src/viewer/checkpoint.ts   makes the file of a checkpoint
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus: everything from Tauri

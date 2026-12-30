@@ -13,18 +13,20 @@
   - The menu and the window belong to `shell.ts`, which has a viewer for each
     document and one for the start screen.
 */
-import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
+import type { Backend, OpenDocument, OpenOptions, Recalculation, View } from '../core/backend';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
 import { createAutosave } from './autosave';
+import { createChanges } from './changes';
+import { makeCheckpoint, type CheckpointSource } from './checkpoint';
 import { createColourTools } from './colour-tools';
 import { createCommentForm } from './comment-form';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
 import { paneMarkup, recentItem, toneOf } from './markup';
 import type { Elsewhere, PaneEvents } from './shell';
-import { applyLog, type SheetOp } from './apply-log';
+import { applyLog } from './apply-log';
 import { createParts, type PartKind } from './parts';
 import { pictureOf } from './picture';
 import { createSearch } from './search';
@@ -131,7 +133,8 @@ interface Source {
   bytes: Uint8Array | null;
   name: string;
   path: string | null;
-  /** The file at `path` as the bytes were read or written. */
+  /** The file at `path` as the bytes were read or written. A checkpoint has
+      the one of its original. */
   origin?: platform.Origin | null;
   /** In an archive the open document came from: the path of that entry. */
   entry?: string;
@@ -274,20 +277,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let editOnReady = false;
   let modeOn = false;
   let armedTool: string | null = null;
-  /** What the log of the page holds, as the page reports it. */
-  let editDirty = false;
-  /** Edits that the page handed over, and no file has yet. */
-  let appliedUnsaved = false;
-  /** Of these, the logs that the engine does not have yet. */
-  let taken: string[] = [];
   let canUndo = false;
   let canRedo = false;
-  /** Marks and page changes of a pdf that no save carries yet. */
-  let marksDirty = false;
-  /** A save carried marks, so taking one back is a change too. */
-  let marksSaved = false;
-  /** Grows with each change of the marks, to tell one made during a save. */
-  let marksVersion = 0;
   let currentZoom = 1;
   /** The layouts a new slide starts from; a presentation has some. */
   let slideLayouts: string[] = [];
@@ -313,23 +304,18 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let presenting = false;
   /** Where the reader was, for the next frame to go to once it reports in. */
   let positionOnReady: unknown = null;
-  /** What the logs of the page apply to: the file as it was opened. */
-  let logBase: Uint8Array | null = null;
   /** The mime type of what is open. */
   let kind: string | undefined;
-  /** How the document opened, for a second decode. */
-  let opened: { options: OpenOptions; blank: number | undefined } | null = null;
-  /** The logs that the engine has, in order. */
-  let applied: string[] = [];
+  /** How the document opened, for a second decode: from the bytes, or as a new
+      one of the type `blank`. */
+  let opened: { base: Uint8Array | null; blank: number | undefined; options: OpenOptions } | null = null;
   /** What the overview lists; null for a document without parts. */
   let partKind: PartKind | null = null;
 
   let passwordAnswer: ((password: string | null) => void) | null = null;
-  let encrypted = false;
+  /** Null for a document without one. */
   let savePassword: string | null = null;
 
-  /** The open document is a checkpoint, which its file does not have yet. */
-  let restored = false;
   /** The checkpoint that this document is, from the start of its restore. */
   let keptId: string | null = null;
   /** It is on its way to the screen. */
@@ -340,17 +326,13 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let moving = false;
   /** The user let the changes go, and the document is about to close. */
   let discarded = false;
-  /** The file of the document as it was opened or last saved. */
-  let origin: platform.Origin | null = null;
-
   /** False for a document beside or behind the one in use: it must not take the focus. */
   const inFront = () => pane?.isActive() !== false;
-  const dirty = () => editDirty || appliedUnsaved || marksDirty || taken.length > 0 || restored;
 
   const frame = createDocumentFrame(frameHost, signal, {
     renderer: onRendererEvent,
     taken(log) {
-      if (JSON.parse(log).ops.length) taken.push(log);
+      changes.take(log);
       paintChrome();
     },
     focus: () => pane?.onTouch(),
@@ -372,6 +354,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     },
   });
   const { call, ask, inTurn } = frame;
+
+  const newChanges = () => createChanges({ page: frame, editing: () => modeOn, handedOver: keepSoon });
+  let changes = newChanges();
 
   const format = (style: Record<string, unknown>) => call('editing.format', style);
 
@@ -610,20 +595,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (message && tone === 'error' && !inFront()) pane?.onAlert(message);
   }
 
-  /** Set until the sheet is rendered again: a save takes the marks off. */
-  let wentStale = false;
-  /** The engine computed cells that the page still shows with their old value. */
-  let behind = false;
-  /** The engine refused edits of the page, and the user has not read so yet. */
-  let dropped = false;
-  /** Why the engine has only half of a log. No save can go on from there. */
-  let halfDone: Error | null = null;
-  function showDropped() {
-    if (dropped) showAlert('Some of your changes could not be saved and were taken back.');
-    dropped = false;
+  function showRefused() {
+    if (changes.hasRefused()) showAlert('Some of your changes could not be saved and were taken back.');
+    changes.tellRefused();
   }
   function showStale(count: number) {
-    if (count) wentStale = true;
     if (!count) {
       staleNote.hidden = true;
       return;
@@ -632,7 +608,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     staleNote.hidden = false;
   }
 
-  function showUncomputed(recalc: any) {
+  function onStale(count: number) {
+    if (count) changes.reportStale();
+    showStale(count);
+  }
+
+  function showUncomputed(recalc: Recalculation | null) {
     const count = (recalc?.unevaluated?.length ?? 0) + (recalc?.circular?.length ?? 0);
     if (!count) return;
     staleNote.textContent = `${count} formula ${count === 1 ? 'cell' : 'cells'} could not be computed here. A spreadsheet app computes ${count === 1 ? 'it' : 'them'} when it opens the saved file.`;
@@ -641,13 +622,13 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   let saidDirty = false;
   function paintChrome() {
-    if (dirty() !== saidDirty) {
+    if (changes.dirty() !== saidDirty) {
       saidDirty = !saidDirty;
       pane?.onDirty(saidDirty);
     }
     const changeable = canEdit || canMark;
     penBtn.hidden = !changeable;
-    saveBtn.hidden = !(changeable && (modeOn || dirty() || source?.path === null));
+    saveBtn.hidden = !(changeable && (modeOn || changes.dirty() || source?.path === null));
     penEdit.hidden = canMark;
     penMark.hidden = !canMark;
     const penLabel = modeOn
@@ -672,7 +653,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
     // A document that was never saved has no file yet, so its first save is a
     // "Save As". That works also without changes.
-    saveBtn.disabled = !(dirty() || (source !== null && source.path === null));
+    saveBtn.disabled = !(changes.dirty() || (source !== null && source.path === null));
 
     presentBtn.hidden = !canPresent;
     // A narrow bar has no room for them beside undo and redo, nor for Print
@@ -996,86 +977,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
   }
 
-  /*
-    Whether a save changed cells the page does not show anew: ones it could not
-    compute, and ones on another sheet than the edit. The page computes only
-    the sheet that is edited.
-  */
-  function needsRender(ops: SheetOp[], recalc: any) {
-    if (!recalc || !Object.values(recalc).some((cells: any) => cells.length)) return false;
-    const sheets = new Set<number>();
-    for (const { sheet } of [...ops, ...recalc.changed]) if (sheet !== undefined) sheets.add(sheet);
-    return wentStale || sheets.size > 1 || ops.some((o) => o.op.endsWith('Sheet'));
-  }
-
-  /*
-    Puts the edits of the page into the engine, and gives what they were. After
-    this, the page and the engine agree, so the log of the page starts again.
-    The file on disk does not have the edits yet.
-  */
-  async function applyPageEdits() {
-    const ops: SheetOp[] = [];
-    if (!currentDoc || canMark) return ops;
-    if (halfDone) throw halfDone;
-    // A cell that is still open does not count as an edit, but it goes along.
-    if (modeOn || editDirty) {
-      const before = appliedUnsaved;
-      appliedUnsaved ||= editDirty;
-      try {
-        await frame.takeChanges();
-      } catch (e) {
-        if (!taken.length) appliedUnsaved = before;
-        throw e;
-      }
-      // The page counts them no more, and the save can fail.
-      if (dirty()) keepSoon();
-    }
-    const doc = currentDoc;
-    const logs = taken;
-    const done = applied;
-    while (logs.length) {
-      appliedUnsaved = true;
-      let kept: SheetOp[];
-      try {
-        kept = await applyLog(doc, logs[0]);
-      } catch (e: any) {
-        if (currentDoc === doc && /could not be taken back/.test(e?.message)) halfDone = e;
-        throw e;
-      }
-      // Whole: a replay drops the same edits again, and gives the same ids.
-      done.push(logs[0]);
-      ops.push(...kept);
-      if (kept.length < JSON.parse(logs.shift()!).ops.length) {
-        // What came after was made on a page that has the refused edits.
-        logs.length = 0;
-        if (currentDoc === doc) dropped = behind = true;
-      }
-    }
-    return ops;
-  }
-
-  /*
-    Every change since `logBase`, in order: what the page handed over, and what
-    it still has. It keeps the ids it was rendered with, so its logs fit the
-    file as it was opened, and not as a save wrote it.
-  */
-  async function changes(): Promise<string[]> {
-    for (;;) {
-      const count = applied.length + taken.length;
-      const log: string | null = modeOn || editDirty ? await ask('editing.getOperations') : null;
-      // A save can take the log over meanwhile. It would be in here twice.
-      if (count === applied.length + taken.length) return [...applied, ...taken, ...(log ? [log] : [])];
-    }
-  }
-
-  /* Whether the page has edits that it did not hand over. It takes what a cell
-     holds only as the cell closes, so that comes first. True without an answer. */
-  async function hasPageEdits() {
-    frame.closeCell();
-    const log: string | null = await ask('editing.getOperations').catch(() => null);
-    return log === null || JSON.parse(log).ops.length > 0;
-  }
-
   /* One save or print after the other: each starts with what the engine has. */
   let last: Promise<unknown> = Promise.resolve();
   function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
@@ -1085,18 +986,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   /* The bytes of the document with every change of the page. */
-  async function currentBytes(): Promise<{ bytes: Uint8Array; recalc: any }> {
+  async function collect() {
     if (!currentDoc) throw new Error('No document is open.');
-    if (canMark) {
-      const payload = await ask('annotation.getAnnotations');
-      if (!payload) throw new Error('The marks could not be read back.');
-      return { bytes: await currentDoc.annotate(payload), recalc: null };
-    }
-    const ops = await applyPageEdits();
-    const recalc = sheet ? await currentDoc.recalculate() : null;
-    behind ||= needsRender(ops, recalc);
-    const bytes = encrypted ? await currentDoc.save(savePassword ?? '') : await currentDoc.save();
-    return { bytes, recalc };
+    return canMark ? changes.collectMarks(currentDoc) : changes.collectEdits(currentDoc, sheet, savePassword);
   }
 
   /*
@@ -1143,30 +1035,26 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     saveBtn.disabled = true;
     await nextFrame();
     try {
-      const version = marksVersion;
-      const { bytes, recalc } = await currentBytes();
+      const { bytes, recalc, written } = await collect();
       await platform.writeFile(target, bytes);
       if (currentDoc !== doc) return false;
       source = { bytes, name: platform.baseName(target), path: target };
       rememberRecent(target);
       showName();
-      appliedUnsaved = false;
-      restored = false;
-      marksSaved = canMark;
-      marksDirty = marksVersion !== version;
+      written();
       // The file has the changes, so the checkpoint goes. What was typed while
       // the file was written starts the next one.
       autosave.forget();
-      if (dirty()) keepSoon();
+      if (changes.dirty()) keepSoon();
       const now = await platform.fileOrigin(target);
       if (currentDoc !== doc) return false;
-      origin = source.origin = now;
+      source.origin = now;
       if (!canMark) {
         // The file is written: a render that fails leaves the old page.
-        if (behind) await renderAgain().catch((e) => console.warn(e));
+        if (changes.isBehind()) await renderAgain().catch((e) => console.warn(e));
         showUncomputed(recalc);
         // else the new page says it, once it is ready
-        if (behind) showDropped();
+        if (changes.isBehind()) showRefused();
       }
       return true;
     } catch (e: any) {
@@ -1180,11 +1068,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   /*
-    Checkpoints. The page's changes go into a second decode of the file, in an
-    engine of its own, and the document that makes is kept in the data
-    directory of the app. The user's file is written by a save alone. A
-    document with a password is kept only as the engine encrypts it, so its
-    raw changes are never written.
+    Checkpoints of unsaved changes go to the data directory of the app. The
+    user's file is written by a save alone.
   */
   const at = (time: number) =>
     new Date(time).toLocaleString(undefined, {
@@ -1195,42 +1080,32 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let dropping: Promise<unknown> = Promise.resolve();
   const drop = (id: string) => (dropping = platform.dropCheckpoint(id).catch((e) => console.warn(e)));
 
-  /** The changes as they are now, with what a checkpoint of them needs. */
-  async function changesNow() {
+  /** What a checkpoint of the document as it is now is made from, and what is
+      kept beside it. Null where that is in flux. */
+  async function snapshot() {
     const from = opened;
-    const edits = canMark ? [] : await changes();
-    const done = applied.length;
+    const { logs, applied } = canMark ? { logs: [], applied: 0 } : await changes.logs();
     const marks: string | null = canMark ? await ask('annotation.getAnnotations') : null;
     const position = await ask('getPosition').catch(() => null);
     if (!from || from !== opened || !source || (canMark && !marks)) return null;
-    return {
-      base: logBase,
-      blank: from.blank,
-      edits,
-      done,
-      marks,
-      password: encrypted ? (savePassword ?? '') : null,
-      about: { name: source.name, kind, path: source.path, origin, position },
-    };
+    const { name, path, origin = null } = source;
+    const content: CheckpointSource = { name, base: from.base, blank: from.blank, logs, applied, marks, password: savePassword };
+    return { content, about: { name, kind, path, origin, position } };
   }
 
-  async function keepChanges(id: string, changes: NonNullable<Awaited<ReturnType<typeof changesNow>>>, time: number) {
-    let made: { bytes: Uint8Array; whole: boolean };
-    try {
-      made = await makeCheckpoint(changes);
-    } catch (e) {
-      // The next one gets a new engine: this one may be broken.
-      keeper.stop();
-      throw e;
-    }
-    await platform.keepCheckpoint({ ...changes.about, id, time }, made.bytes);
-    return made.whole;
+  type Snapshot = NonNullable<Awaited<ReturnType<typeof snapshot>>>;
+
+  /** False where the engine refused some of the changes. */
+  async function keepSnapshot(id: string, { content, about }: Snapshot, time: number) {
+    const { bytes, whole } = await makeCheckpoint(keeper, content);
+    await platform.keepCheckpoint({ ...about, id, time }, bytes);
+    return whole;
   }
 
   const autosave = createAutosave({
     busy: () => frame.isBusy().catch(() => true),
-    read: changesNow,
-    keep: keepChanges,
+    read: snapshot,
+    keep: keepSnapshot,
     drop,
     hold(id) {
       void platform.holdCheckpoint(id);
@@ -1247,49 +1122,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     },
   });
 
-  async function makeCheckpoint(from: {
-    base: Uint8Array | null;
-    blank: number | undefined;
-    edits: string[];
-    /** How many of them the engine of the page has. */
-    done: number;
-    marks: string | null;
-    password: string | null;
-    about: { name: string };
-  }) {
-    await keeper.load();
-    const options = { name: from.about.name };
-    const doc = from.base ? await keeper.open(from.base.slice(), options) : await keeper.create(from.blank!, {});
-    try {
-      const locked = from.password !== null;
-      if (locked) await doc.decrypt(from.password!);
-      // What the engine of the page refused, the user knows of.
-      let whole = true;
-      for (const [i, log] of from.edits.entries()) {
-        const kept = await applyLog(doc, log);
-        if (i >= from.done && kept.length < JSON.parse(log).ops.length) whole = false;
-      }
-      const bytes =
-        from.marks !== null
-          ? await doc.annotate(from.marks)
-          : locked
-            ? await doc.save(from.password!)
-            : await doc.save();
-      // A checkpoint of a document with a password must need it too.
-      if (locked) {
-        const again = await keeper.open(bytes.slice(), options);
-        const kept = await again.isPasswordEncrypted();
-        void again.close();
-        if (!kept) throw new Error('The copy has no password.');
-      }
-      return { bytes, whole };
-    } finally {
-      void doc.close().catch(() => {});
-    }
-  }
-
   function keepSoon() {
-    if (dirty()) autosave.changed();
+    if (changes.dirty()) autosave.changed();
     else autosave.forget();
   }
 
@@ -1322,19 +1156,21 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (mine !== opening) return void platform.freeCheckpoint(kept.id);
     const changed = now !== null && !sameOrigin(kept.origin, now);
     // Without its original, a save asks for a place too.
-    await openSafely({ bytes, name: kept.name, path: changed || !now ? null : kept.path }, null, [], kept);
-    if (changed && restored) sayChanged();
+    const path = changed || !now ? null : kept.path;
+    await openSafely({ bytes, name: kept.name, path, origin: kept.origin }, null, [], kept);
+    if (changed && changes.dirty()) sayChanged();
   }
 
   /** Whether the file is another one than was opened or last saved. */
   async function fileChanged(path: string) {
     const now = await platform.fileOrigin(path);
-    return now !== null && origin !== null && !sameOrigin(origin, now);
+    const known = source?.origin ?? null;
+    return now !== null && known !== null && !sameOrigin(known, now);
   }
 
   /* The file belongs to another program now, so a save asks for a place. */
   function leaveFile() {
-    source = { ...source!, path: null, origin: null };
+    source = { ...source!, path: null };
     showName();
     paintChrome();
     sayChanged();
@@ -1375,7 +1211,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function offerKept(path: string) {
     const doc = currentDoc;
     const kept = (await platform.checkpoints().catch(() => [])).find((c) => c.path === path);
-    if (!kept || currentDoc !== doc || dirty()) return;
+    if (!kept || currentDoc !== doc || changes.dirty()) return;
     showAlert(`Unsaved changes from ${at(kept.time)} were kept.`, 'warn', [
       ['Restore', () => void restore(kept)],
       [
@@ -1397,7 +1233,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const doc = currentDoc;
     if (!doc) return true;
     // What was typed while a save ran is asked about again.
-    while (dirty() || !(await holdToGo())) {
+    while (changes.dirty() || !(await holdToGo())) {
       if (currentDoc !== doc) return false;
       pane?.onAsk();
       const answer = await platform.askToSave(source?.name ?? 'This document', canEdit || canMark);
@@ -1418,12 +1254,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     root.inert = true;
     let clean = true;
     if (modeOn && canEdit) {
-      clean = !(await hasPageEdits());
+      clean = !(await changes.pageHasEdits());
     } else if (modeOn) {
       // Its answer comes after what the page had to say before.
       await ask('getPosition').catch(() => null);
     }
-    if (clean && !dirty()) return true;
+    if (clean && !changes.dirty()) return true;
     stay();
     if (focused) frame.focus();
     return false;
@@ -1443,28 +1279,19 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     restoring = false;
     opening++;
     keeper.stop();
-    restored = false;
     keptId = null;
-    origin = null;
     passwordAnswer?.(null);
     passwordAnswer = null;
-    encrypted = false;
     savePassword = null;
+    changes = newChanges();
     modeOn = false;
     canEdit = false;
     canFormat = false;
     canMark = false;
     sheet = false;
     editOnReady = false;
-    editDirty = false;
-    appliedUnsaved = false;
-    taken = [];
-    wentStale = behind = dropped = false;
-    halfDone = null;
     canUndo = false;
     canRedo = false;
-    marksDirty = false;
-    marksSaved = false;
     armedTool = null;
     signToast.hidden = true;
     search.offer(false);
@@ -1495,9 +1322,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     sheetEdits = false;
     sheetNames = [];
     pageIndex = 0;
-    logBase = null;
     opened = null;
-    applied = [];
     partKind = null;
     parts.close();
     showAlert(null);
@@ -1532,12 +1357,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     editOnReady = modeOn || editOnReady;
     modeOn = false;
     drawing = null;
-    editDirty = false;
     inTable = false;
     canUndo = false;
     canRedo = false;
     showStale(0);
-    wentStale = behind = false;
+    changes.rendered();
     cuts = new Map(views.map((v, i) => [i === whole ? '' : v.name, v.sheetCut]));
     showSheetCut();
     paintChrome();
@@ -1552,7 +1376,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const doc = currentDoc;
     const position = await ask('getPosition').catch(() => null);
     // Not over another document, nor over something typed meanwhile.
-    if (currentDoc !== doc || editDirty) return;
+    if (currentDoc !== doc || changes.inPage()) return;
     await render(async () => {
       if (!(await holdStill()) || currentDoc !== doc) return false;
       positionOnReady = position;
@@ -1565,7 +1389,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function holdStill() {
     if (!frame.isMounted()) return false;
     const goOn = frame.hold();
-    if (!(await hasPageEdits())) return true;
+    if (!(await changes.pageHasEdits())) return true;
     goOn();
     return false;
   }
@@ -1625,7 +1449,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     void parts.refresh();
     if (editOnReady && canEdit) setMode(true);
     // after the mode, which takes the last message away
-    showDropped();
+    showRefused();
     editOnReady = false;
     if (positionOnReady) call('setPosition', positionOnReady);
     positionOnReady = null;
@@ -1662,7 +1486,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         paintChrome();
         break;
       case 'editChange':
-        editDirty = detail?.dirty === true;
+        changes.reportEdits(detail?.dirty === true);
         canUndo = detail?.canUndo === true;
         canRedo = detail?.canRedo === true;
         // An undo can bring back a sheet, or take one.
@@ -1694,7 +1518,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         paintChrome();
         break;
       case 'cellsStale':
-        showStale(Array.isArray(detail?.cells) ? detail.cells.length : 0);
+        onStale(Array.isArray(detail?.cells) ? detail.cells.length : 0);
         break;
       case 'selectionChange':
         paintSelection(detail ?? {});
@@ -1705,8 +1529,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       case 'annotationChange':
         // `count` only says whether something is pending. After an erase it
         // can be 0 with an undo left.
-        marksVersion++;
-        marksDirty = marksSaved || Number(detail?.count) > 0;
+        changes.reportMarks(Number(detail?.count) > 0);
         canUndo = detail?.canUndo === true;
         canRedo = detail?.canRedo === true;
         void parts.refresh();
@@ -1834,8 +1657,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const scale = keptTextScale();
     if (scale !== 1) options.textScale = scale;
 
-    opened = { options, blank };
-    logBase = src.bytes;
+    opened = { base: src.bytes, blank, options };
     let doc: OpenDocument;
     try {
       if (src.bytes) {
@@ -1860,7 +1682,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
     let password: string | null = null;
     if (await doc.isPasswordEncrypted()) {
-      encrypted = true;
       let wrong = false;
       for (;;) {
         password = knownPassword ?? (await askPassword(src.name, wrong));
@@ -1887,7 +1708,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     savePassword = password;
     // The name said something else than what is inside, so the file opens again
     // with the options for that.
-    if (encrypted && doc.fileType !== info?.fileType) {
+    if (password !== null && doc.fileType !== info?.fileType) {
       info = typeInfo(doc.fileType);
       editableFormat = Boolean(info?.capabilities?.edit && info?.capabilities?.save);
       currentDoc = null;
@@ -1896,11 +1717,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const again = { ...options, editable: editableFormat };
       if (spreadsheet && single !== undefined) again.pageLayout = single;
       else delete again.pageLayout;
-      opened = { options: again, blank };
+      opened = { ...opened, options: again };
       doc = await backend.open(src.bytes!.slice(), again);
       if (gone()) return void doc.close();
       currentDoc = doc;
-      await doc.decrypt(password ?? '');
+      await doc.decrypt(password);
     }
     if (kept && !sameKind(kept.kind, info)) return failed(NOT_RESTORED, '');
     kind = info?.mimeTypes?.[0];
@@ -1913,7 +1734,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         return false;
       }
     };
-    canEdit = editableFormat && (await answers(async () => (await doc.isEditable()) && (await doc.isSavable(encrypted))));
+    canEdit = editableFormat && (await answers(async () => (await doc.isEditable()) && (await doc.isSavable(password !== null))));
     canMark =
       markableFormat &&
       (await answers(async () => (await doc.isAnnotatable()) && (await doc.permissions())?.modifyAnnotations !== false));
@@ -1943,13 +1764,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         upBtn.title = `Back to ${up.name}`;
         upBtn.setAttribute('aria-label', upBtn.title);
       }
-      origin = kept ? kept.origin : (src.origin ?? null);
       showResult(true);
       await render();
       if (gone()) return;
       if (kept) {
         restoring = false;
-        restored = true;
+        changes.markRestored();
         positionOnReady = kept.position;
         paintChrome();
       }
@@ -2123,11 +1943,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   async function readyToGo(): Promise<Moved> {
-    const { name, path, bytes } = source!;
+    const { name, path, bytes, origin } = source!;
     const position = await ask('getPosition').catch(() => null);
     // A cell that is still open has a change the page did not report yet.
-    const open = modeOn && canEdit && (await hasPageEdits());
-    if (!dirty() && !open) {
+    const open = modeOn && canEdit && (await changes.pageHasEdits());
+    if (!changes.dirty() && !open) {
       // The other window reads the file, so it has to be the one shown here.
       const now = path && (await platform.fileOrigin(path).catch(() => null));
       if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
@@ -2136,15 +1956,15 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       throw new Error('It has no file of its own.');
     }
     const id = `moved${Date.now()}`;
-    const log = (c: Awaited<ReturnType<typeof changesNow>>) => c && JSON.stringify([c.edits, c.marks]);
+    const log = (s: Snapshot | null) => s && JSON.stringify([s.content.logs, s.content.marks]);
     try {
-      let changes = await changesNow();
+      let shot = await snapshot();
       // What was under way as the input stopped can still arrive.
-      for (let i = 0; changes && i < 5; ++i) {
-        if (!(await keepChanges(id, changes, Date.now()))) throw new Error('Some of its changes cannot be kept. Save it first.');
-        const now = await changesNow();
-        if (log(now) === log(changes)) return { name, kept: id };
-        changes = now;
+      for (let i = 0; shot && i < 5; ++i) {
+        if (!(await keepSnapshot(id, shot, Date.now()))) throw new Error('Some of its changes cannot be kept. Save it first.');
+        const now = await snapshot();
+        if (log(now) === log(shot)) return { name, kept: id };
+        shot = now;
       }
       throw new Error('Try again in a moment.');
     } catch (e) {
@@ -2162,7 +1982,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const from = source;
     if (busy || moving || !doc || !from?.path) return;
     const now = await platform.fileOrigin(from.path);
-    if (!now || !origin || sameOrigin(origin, now)) return;
+    if (!now || !from.origin || sameOrigin(from.origin, now)) return;
     const bytes = await platform.readFile(from.path).catch(() => null);
     if (!bytes || currentDoc !== doc || source !== from || busy) return;
     if (!(await reopen({ ...from, bytes, origin: now })) && currentDoc === doc) leaveFile();
@@ -2173,7 +1993,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function reopen(from: Source): Promise<boolean> {
     const doc = currentDoc;
     const position = frame.isMounted() ? await ask('getPosition').catch(() => null) : null;
-    if (currentDoc !== doc || dirty()) return false;
+    if (currentDoc !== doc || changes.dirty()) return false;
     if (canEdit && frame.isMounted() && !(await holdStill())) return false;
     if (currentDoc !== doc) return false;
     await openSafely(from, savePassword, parents);
@@ -2199,11 +2019,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     showAlert(null);
     let printDoc: OpenDocument | null = null;
     try {
-      const bytes = dirty() || !source.bytes ? (await alone(currentBytes))!.bytes : source.bytes.slice();
-      if (dropped) {
+      const bytes = changes.dirty() || !source.bytes ? (await alone(collect))!.bytes : source.bytes.slice();
+      if (changes.hasRefused()) {
         await renderAgain().catch((e) => console.warn(e));
         // else the new page says it, once it is ready
-        if (behind) showDropped();
+        if (changes.isBehind()) showRefused();
       }
       const enums = backend.enums();
       printDoc = await backend.open(bytes, {
@@ -2215,7 +2035,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         colorScheme: enums.HtmlColorScheme.light,
         name: source.name,
       });
-      if (encrypted && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(savePassword ?? '');
+      if (savePassword !== null && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(savePassword);
       // Of a workbook, only the sheet shown.
       const views = await printDoc.listViews();
       const view =
@@ -2236,7 +2056,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   async function reload() {
     if (!source || !currentDoc || moving) return;
     const doc = currentDoc;
-    if ((await reopen({ ...source, origin })) || currentDoc !== doc) return;
+    if ((await reopen({ ...source })) || currentDoc !== doc) return;
     showAlert('The new setting applies to the next document. Save this one first to see it here.', 'warn');
   }
 
@@ -2370,11 +2190,12 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* The file in a second decode, with the changes so far where `edited`. */
   async function decodeAgain(options: OpenOptions, edited: boolean) {
-    const logs = edited ? await changes() : [];
+    const { logs } = edited ? await changes.logs() : { logs: [] };
     if (!opened) return null;
+    const { base, blank } = opened;
     const { hostOrigin, pageLayout, textScale, ...shown } = opened.options;
     const config = { ...shown, ...options };
-    const doc = logBase ? await backend.open(logBase.slice(), config) : await backend.create(opened.blank!, config);
+    const doc = base ? await backend.open(base.slice(), config) : await backend.create(blank!, config);
     try {
       if (await doc.isPasswordEncrypted()) await doc.decrypt(savePassword ?? '');
       for (const log of logs) await applyLog(doc, log);
@@ -2499,20 +2320,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   showResult(false);
 
   /* A checkpoint of the open document goes to the disk, comes back and goes. */
-  async function smokeCheckpoint(password: string | null) {
-    const about = { name: source!.name, path: null, origin: null, position: null };
-    const marks = canMark ? await ask('annotation.getAnnotations') : null;
-    const { bytes } = await makeCheckpoint({
-      base: logBase,
-      blank: opened?.blank,
-      edits: [],
-      done: 0,
-      marks,
-      password: encrypted ? (password ?? '') : null,
-      about,
-    });
+  async function smokeCheckpoint() {
+    const { content, about } = (await snapshot())!;
+    const { bytes } = await makeCheckpoint(keeper, content);
     const id = `smoke${Date.now()}`;
-    await platform.keepCheckpoint({ ...about, id, time: Date.now() }, bytes);
+    await platform.keepCheckpoint({ ...about, path: null, origin: null, id, time: Date.now() }, bytes);
     const listed = (await platform.checkpoints()).some((c) => c.id === id);
     const back = await platform.checkpointBytes(id);
     await platform.dropCheckpoint(id);
@@ -2570,7 +2382,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     /** The window closes. The checkpoint goes too, unless it has something
      *  that was neither saved nor discarded. */
     async forget() {
-      if (restoring || (dirty() && !discarded)) autosave.leave();
+      if (restoring || (changes.dirty() && !discarded)) autosave.leave();
       else autosave.forget();
       await dropping;
     },
@@ -2613,19 +2425,19 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       let saved = '';
       // Only a document that the window would save.
       if (saveTo && (canEdit || canMark)) {
-        const { bytes } = await currentBytes();
+        const { bytes } = await collect();
         await platform.writeFile(saveTo, bytes);
         const back = await platform.readFile(saveTo);
         if (back.length !== bytes.length) throw new Error(`wrote ${bytes.length} bytes, read ${back.length}`);
         saved = ` saved=${bytes.length}B`;
-        if (encrypted) {
+        if (savePassword !== null) {
           const copy = await backend.open(back, {});
           if (!(await copy.isPasswordEncrypted())) throw new Error('the copy has no password');
           await copy.decrypt(password ?? '');
           await copy.close();
           saved += ' encrypted';
         }
-        saved += await smokeCheckpoint(password);
+        saved += await smokeCheckpoint();
       }
       return `${source?.name}: views=[${names}] editable=${canEdit} markable=${canMark} searchable=${search.isOffered()} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
     },

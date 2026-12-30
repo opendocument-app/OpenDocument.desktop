@@ -6,6 +6,12 @@ export type SheetOp = { op: string; sheet?: number };
    one of them would leave the document half changed. */
 const LASTING_OPS = ['deleteRows', 'deleteColumns', 'setListStart'];
 
+export const opsOf = (log: string): SheetOp[] => JSON.parse(log).ops;
+
+/** Whether the engine could not take back a log that it refused, so that it has
+    some of it. The core has no type for that error. */
+export const isHalfDone = (e: any) => /could not be taken back/.test(e?.message);
+
 /*
   Puts the operations of `log` into `doc`, and gives those that it took. The
   engine takes a log whole or not at all, so after a refusal they go in one by
@@ -14,7 +20,7 @@ const LASTING_OPS = ['deleteRows', 'deleteColumns', 'setListStart'];
   left out too.
 */
 export async function applyLog(doc: OpenDocument, log: string): Promise<SheetOp[]> {
-  const ops: SheetOp[] = JSON.parse(log).ops;
+  const ops = opsOf(log);
   if (!ops.some((o) => LASTING_OPS.includes(o.op))) {
     try {
       await doc.edit(log);
@@ -22,7 +28,7 @@ export async function applyLog(doc: OpenDocument, log: string): Promise<SheetOp[
     } catch (e: any) {
       // An engine that crashed, or that could not take the log back, or the one
       // operation of a plain text.
-      if (e?.name === 'RuntimeError' || /could not be taken back/.test(e?.message)) throw e;
+      if (e?.name === 'RuntimeError' || isHalfDone(e)) throw e;
       if (ops.some((o) => o.op === 'setContent')) throw e;
       console.warn(e);
     }
