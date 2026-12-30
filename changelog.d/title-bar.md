@@ -1,0 +1,3 @@
+- The tabs are in the title bar of the window. On Windows and Linux the menu opens from a button beside them
+- On Windows, the keyboard shortcuts also work while you are in a document
+- The bar has no second close button any more. The cross on a tab and Close in the File menu close a document
