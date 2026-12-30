@@ -13,10 +13,9 @@ use std::time::{Duration, SystemTime};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::files::write_atomically;
-use crate::refuse_print_window;
 
 /// What nobody restored in this time is deleted.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -32,8 +31,29 @@ struct Ids {
     dropped: HashSet<String>,
 }
 
+impl Ids {
+    /// False where a document has it already.
+    fn hold(&mut self, id: String, label: &str) -> bool {
+        if self.held.contains_key(&id) {
+            return false;
+        }
+        self.held.insert(id, label.to_string());
+        true
+    }
+
+    fn free(&mut self, id: &str, label: &str) {
+        if !self.is_held_by_other(id, label) {
+            self.held.remove(id);
+        }
+    }
+
+    fn is_held_by_other(&self, id: &str, label: &str) -> bool {
+        self.held.get(id).is_some_and(|holder| holder != label)
+    }
+}
+
 impl Checkpoints {
-    pub fn window_gone(&self, label: &str) {
+    pub fn is_gone(&self, label: &str) {
         self.0.lock().unwrap().held.retain(|_, l| l != label);
     }
 }
@@ -75,12 +95,7 @@ fn about(path: &Path) -> Option<Value> {
 /// Writes the raw body of the request as the checkpoint that the JSON in the
 /// `x-about` header names. The one before stays until this one is complete.
 #[tauri::command(async)]
-pub fn keep_checkpoint(
-    app: AppHandle,
-    window: WebviewWindow,
-    request: Request<'_>,
-) -> Result<(), String> {
-    refuse_print_window(&window)?;
+pub fn keep_checkpoint(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("the body must be raw bytes".into());
     };
@@ -116,8 +131,7 @@ pub fn keep_checkpoint(
 
 /// What there is to restore: every checkpoint that no window has open.
 #[tauri::command(async)]
-pub fn list_checkpoints(app: AppHandle, window: WebviewWindow) -> Result<Vec<Value>, String> {
-    refuse_print_window(&window)?;
+pub fn list_checkpoints(app: AppHandle) -> Result<Vec<Value>, String> {
     let mut all = Vec::new();
     for entry in fs::read_dir(dir(&app)?)
         .map_err(|e| e.to_string())?
@@ -159,12 +173,7 @@ pub fn list_checkpoints(app: AppHandle, window: WebviewWindow) -> Result<Vec<Val
 
 /// The document of a checkpoint.
 #[tauri::command(async)]
-pub fn read_checkpoint(
-    app: AppHandle,
-    window: WebviewWindow,
-    id: String,
-) -> Result<Response, String> {
-    refuse_print_window(&window)?;
+pub fn read_checkpoint(app: AppHandle, id: String) -> Result<Response, String> {
     let mut content = fs::read(path_of(&app, &id)?).map_err(|e| e.to_string())?;
     let line = content
         .iter()
@@ -175,16 +184,26 @@ pub fn read_checkpoint(
 
 /// Deletes the checkpoint of a document that the calling window has open.
 #[tauri::command]
-pub fn drop_checkpoint(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), String> {
-    refuse_print_window(&window)?;
-    remove(&app, &mut app.state::<Checkpoints>().0.lock().unwrap(), id)
+pub fn drop_checkpoint(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Checkpoints>,
+    id: String,
+) -> Result<(), String> {
+    let mut ids = state.0.lock().unwrap();
+    if ids.is_held_by_other(&id, window.label()) {
+        return Err("another window has it open".into());
+    }
+    remove(&app, &mut ids, id)
 }
 
 /// Deletes a checkpoint, unless a window has it open.
 #[tauri::command]
-pub fn discard_checkpoint(app: AppHandle, window: WebviewWindow, id: String) -> Result<(), String> {
-    refuse_print_window(&window)?;
-    let state = app.state::<Checkpoints>();
+pub fn discard_checkpoint(
+    app: AppHandle,
+    state: State<'_, Checkpoints>,
+    id: String,
+) -> Result<(), String> {
     let mut ids = state.0.lock().unwrap();
     if ids.held.contains_key(&id) {
         return Ok(());
@@ -202,21 +221,51 @@ fn remove(app: &AppHandle, ids: &mut Ids, id: String) -> Result<(), String> {
 /// Says that the calling window has the checkpoint open. False where a document
 /// has it already.
 #[tauri::command]
-pub fn hold_checkpoint(
-    window: WebviewWindow,
-    state: tauri::State<'_, Checkpoints>,
-    id: String,
-) -> bool {
-    let mut ids = state.0.lock().unwrap();
-    if ids.held.contains_key(&id) {
-        return false;
-    }
-    ids.held.insert(id, window.label().to_string());
-    true
+pub fn hold_checkpoint(window: WebviewWindow, state: State<'_, Checkpoints>, id: String) -> bool {
+    state.0.lock().unwrap().hold(id, window.label())
 }
 
 /// The calling window has the checkpoint open no more.
 #[tauri::command]
-pub fn free_checkpoint(state: tauri::State<'_, Checkpoints>, id: String) {
-    state.0.lock().unwrap().held.remove(&id);
+pub fn free_checkpoint(window: WebviewWindow, state: State<'_, Checkpoints>, id: String) {
+    state.0.lock().unwrap().free(&id, window.label());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_window_holds_a_checkpoint() {
+        let mut ids = Ids::default();
+        assert!(ids.hold("a".into(), "main"));
+        assert!(!ids.hold("a".into(), "doc-1"));
+        assert!(!ids.hold("a".into(), "main"));
+    }
+
+    #[test]
+    fn only_its_holder_frees_it() {
+        let mut ids = Ids::default();
+        ids.hold("a".into(), "main");
+        ids.free("a", "doc-1");
+        assert!(ids.is_held_by_other("a", "doc-1"));
+        assert!(!ids.is_held_by_other("a", "main"));
+        ids.free("a", "main");
+        assert!(!ids.is_held_by_other("a", "doc-1"));
+        assert!(ids.hold("a".into(), "doc-1"));
+    }
+
+    #[test]
+    fn a_window_that_goes_frees_its_own() {
+        let checkpoints = Checkpoints::default();
+        {
+            let mut ids = checkpoints.0.lock().unwrap();
+            ids.hold("a".into(), "main");
+            ids.hold("b".into(), "doc-1");
+        }
+        checkpoints.is_gone("main");
+        let ids = checkpoints.0.lock().unwrap();
+        assert!(!ids.held.contains_key("a"));
+        assert!(ids.held.contains_key("b"));
+    }
 }

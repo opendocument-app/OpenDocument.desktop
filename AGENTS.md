@@ -55,7 +55,11 @@ src/errors.ts              what was thrown, in words
 src/smoke.ts               goes through the window as a user does, to check a build
 src/preferences.ts         what is kept in the local storage
 src/recents.ts             the files opened last
-src-tauri/src/lib.rs       window routing, print windows, smoke mode
+src-tauri/src/lib.rs       starts the app and joins the modules below
+src-tauri/src/document_windows.rs the document windows: which has which file, what comes to each
+src-tauri/src/print.rs     the windows that print
+src-tauri/src/smoke.rs     what the smoke mode is told, and its report
+src-tauri/permissions/     which commands each kind of window may call
 src-tauri/src/files.rs     reads and writes of the files of the user
 src-tauri/src/title_bar.rs what the system says about title bars, the shortcuts, the snap layouts
 src-tauri/src/checkpoints.rs the checkpoints in the data directory of the app
@@ -109,6 +113,8 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 - **Print renders the view again** with every part laid out, and a `print-*`
   window shows it as a top-level page. On macOS, Tauri prints only a top-level
   page, not a frame. The print windows get no file access.
+- **A new command needs an entry in `src-tauri/permissions/windows.toml`.**
+  Tauri refuses a command there is none for, so no command checks its caller.
 - **The CSP keeps `'unsafe-inline'`**, because the srcdoc frame takes the
   policy of its parent and the renderer writes inline scripts and styles.
   `dangerousDisableAssetCspModification` stops Tauri from adding hashes, which

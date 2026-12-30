@@ -10,14 +10,10 @@ use std::time::UNIX_EPOCH;
 
 use percent_encoding::percent_decode_str;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::WebviewWindow;
-
-use crate::refuse_print_window;
 
 /// The bytes of a file, as an `ArrayBuffer` on the frontend.
 #[tauri::command(async)]
-pub fn read_file(window: WebviewWindow, path: String) -> Result<Response, String> {
-    refuse_print_window(&window)?;
+pub fn read_file(path: String) -> Result<Response, String> {
     fs::read(&path)
         .map(Response::new)
         .map_err(|e| e.to_string())
@@ -25,8 +21,7 @@ pub fn read_file(window: WebviewWindow, path: String) -> Result<Response, String
 
 /// Writes the raw body of the request to the path in the `x-path` header.
 #[tauri::command(async)]
-pub fn write_file(window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
-    refuse_print_window(&window)?;
+pub fn write_file(request: Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("the body must be raw bytes".into());
     };
@@ -50,8 +45,7 @@ pub struct FileStamp {
 }
 
 #[tauri::command(async)]
-pub fn file_stamp(window: WebviewWindow, path: String) -> Option<FileStamp> {
-    refuse_print_window(&window).ok()?;
+pub fn file_stamp(path: String) -> Option<FileStamp> {
     let meta = fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(FileStamp {
