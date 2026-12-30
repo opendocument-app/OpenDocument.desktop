@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { message, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 export async function readFile(path: string): Promise<Uint8Array> {
@@ -89,16 +89,16 @@ export function dirName(path: string) {
   return cut > 0 ? path.slice(0, cut) : '';
 }
 
-export async function pickFile(extensions: string[]): Promise<string | null> {
+export async function pickFiles(extensions: string[]): Promise<string[]> {
   const picked = await openDialog({
-    multiple: false,
+    multiple: true,
     directory: false,
     filters: [
       { name: 'Documents', extensions },
       { name: 'All files', extensions: ['*'] },
     ],
   });
-  return typeof picked === 'string' ? picked : null;
+  return picked ? [picked].flat() : [];
 }
 
 /** A path to save to. The extension stays the one of the format; an empty
@@ -112,13 +112,16 @@ export async function pickSaveTarget(suggested: string, extension: string): Prom
   return !extension || /\.[^./\\]+$/.test(baseName(picked)) ? picked : `${picked}.${extension}`;
 }
 
-export function confirmDiscard(name: string): Promise<boolean> {
-  return ask(`${name} has changes that are not saved. If you continue, the changes are lost.`, {
+/** What to do with changes nobody saved. The first button is the default, and
+ *  Escape is Cancel. */
+export async function askToSave(name: string, canSave: boolean): Promise<'save' | 'discard' | 'cancel'> {
+  const [yes, no, cancel] = ['Save', 'Discard changes', 'Cancel'];
+  const answer = await message(`${name} has changes that are not saved. If you discard them, they are lost.`, {
     title: 'Unsaved changes',
     kind: 'warning',
-    okLabel: 'Discard changes',
-    cancelLabel: 'Cancel',
+    buttons: canSave ? { yes, no, cancel } : { ok: no, cancel },
   });
+  return answer === yes ? 'save' : answer === no ? 'discard' : 'cancel';
 }
 
 export function setTitle(title: string) {
@@ -143,19 +146,37 @@ export function closeWindow() {
   return getCurrentWindow().close();
 }
 
+/* Without a target, an event for one window reaches the others too. */
+function hear<T>(event: string, handler: (payload: T) => void) {
+  return listen<T>(event, ({ payload }) => handler(payload), { target: getCurrentWindow().label });
+}
+
 /** The files that the operating system gave this window, now and later. */
 export async function onOpenPaths(handler: (paths: string[]) => void) {
-  await listen<string[]>('open-paths', (event) => handler(event.payload));
+  await hear('open-paths', handler);
   const launch = await invoke<string[]>('take_launch');
   if (launch.length) handler(launch);
 }
 
-export function openWindows(paths: string[]) {
-  return invoke('open_window', { paths });
+/** One new window for each path, or an empty one. `at` is a place on the screen. */
+export function openWindows(paths: string[], at?: [number, number]) {
+  return invoke('open_window', { paths, at: at ?? null });
+}
+
+/** Tells which files this window has open. */
+export function tellOpen(paths: string[]) {
+  return invoke<void>('tell_open', { paths });
+}
+
+/** The path under which this window has the file open, or null. Where another
+    window has it, that window comes to the front with `hand` to open, or the
+    path, and the answer is empty. */
+export function findOpen(path: string, hand?: string) {
+  return invoke<string | null>('find_open', { path, hand: hand ?? null });
 }
 
 export function onMenu(handler: (id: string) => void) {
-  return listen<string>('menu', (event) => handler(event.payload));
+  return hear('menu', handler);
 }
 
 export function setMenuCheck(id: string, checked: boolean) {
