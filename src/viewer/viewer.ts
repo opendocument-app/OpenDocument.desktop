@@ -12,12 +12,14 @@
   - The menu and the window belong to `shell.ts`, which has a viewer for each
     document. The start screen is `start-screen.ts`.
 */
-import type { Backend, OpenDocument, Recalculation, View } from '../core/backend';
+import type { Backend, Recalculation } from '../core/backend';
 import { errorText } from '../errors';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { forgetRecent, rememberRecent } from '../recents';
 import { createAlert } from './alert';
+import { createArchiveEntries } from './archive-entries';
+import { createCellNotes } from './cell-notes';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
 import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
@@ -28,19 +30,17 @@ import { paneMarkup } from './markup/document';
 import { toneOf } from './markup/formats';
 import type { PaneEvents } from './shell';
 import {
-  detectType,
-  extensionOf,
   isStill,
   NO_RIGHTS,
   openDocument,
   OpenError,
   openErrorOf,
-  SHEET_CAPS,
   type Rights,
 } from './open-document';
 import { createOpeningPanel } from './opening-panel';
 import type { PageCapabilities, PageEvent, ReadingPosition } from './page';
 import { createParts } from './parts';
+import { printMarkup } from './print-markup';
 import { createSaving } from './saving';
 import { createSearch } from './search';
 import { createSession, sameStamp, type Rendered, type Session, type Source } from './session';
@@ -69,28 +69,6 @@ const REFUSALS: Record<string, string> = {
   sheetCut: 'That part of the sheet is past what the app shows, so it cannot be edited here.',
   lastPage: 'A presentation keeps at least one slide.',
 };
-
-/*
-  An archive entry the listing carries inline, as a base64 `data:` url. The
-  listing does so for an entry whose path has no place beside it, such as one
-  that climbs out with `..`.
-*/
-function inlineEntry(url: string): Uint8Array {
-  const match = /^data:[^,]*;base64,(.*)$/s.exec(url);
-  if (!match) throw new Error('The entry is not readable.');
-  const binary = atob(match[1]);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-/* The print window shows the markup as a top-level page. It needs no script:
-   the print render lays out everything, and the scripts are the editor. */
-function withoutScripts(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  for (const s of doc.querySelectorAll('script')) s.remove();
-  return '<!doctype html>\n' + doc.documentElement.outerHTML;
-}
 
 const NOT_RESTORED = 'The unsaved changes could not be restored.';
 
@@ -170,8 +148,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   const zoomOutBtn = find<HTMLButtonElement>('zoom-out');
   const zoomInBtn = find<HTMLButtonElement>('zoom-in');
   const zoomLabel = find<HTMLButtonElement>('zoom-level');
-  const cutNote = find('cut');
-  const staleNote = find('stale');
   const penBtn = find<HTMLButtonElement>('pen');
   const penIcon = find('pen-icon');
   const penDone = find('pen-done');
@@ -192,8 +168,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   let state = newState();
   /** The archives the document was opened from, the innermost last. */
   let parents: Source[] = [];
-  /** True while an entry of the archive is read or saved. */
-  let readingEntry = false;
   /** Ends an open that another one or a close overtakes. */
   let opening = new AbortController();
   /** True from the start of an open until the document shows. */
@@ -235,6 +209,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (!inFront()) pane.onAlert(message);
   });
 
+  const archiveEntries = createArchiveEntries({ files: platform, engine: backend, session: () => session, say });
+  const cellNotes = createCellNotes(root);
   const search = createSearch(root, frame);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
   const strip = createEditStrip(root, signal, {
@@ -367,53 +343,20 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       setTimeout(finish, 50);
     });
 
-  function showCut(cut: View['sheetCut']) {
-    if (!cut) {
-      cutNote.hidden = true;
-      return;
-    }
-    const n = (value: number) => value.toLocaleString();
-    const parts: string[] = [];
-    if (cut.renderedRows < cut.contentRows) parts.push(`the first ${n(cut.renderedRows)} of ${n(cut.contentRows)} rows`);
-    if (cut.renderedColumns < cut.contentColumns)
-      parts.push(`the first ${n(cut.renderedColumns)} of ${n(cut.contentColumns)} columns`);
-    if (!parts.length) {
-      cutNote.hidden = true;
-      return;
-    }
-    cutNote.textContent = `This sheet is too large to show completely. The app shows ${parts.join(' and ')}. The rest stays in the file.`;
-    cutNote.hidden = false;
-  }
-
   /* The note is for the sheet shown. A csv has no sheets, so it has the one of
      the document. */
   function showSheetCut() {
-    showCut(state.cuts.get(state.sheets.length ? state.sheets[state.index] : ''));
+    cellNotes.showCut(state.cuts.get(state.sheets.length ? state.sheets[state.index] : ''));
   }
 
   function showRefused() {
     if (session?.changes.hasRefused()) say('Some of your changes could not be saved and were taken back.');
     session?.changes.tellRefused();
   }
-  function showStale(count: number) {
-    if (!count) {
-      staleNote.hidden = true;
-      return;
-    }
-    staleNote.textContent = `${count} formula ${count === 1 ? 'cell shows a result' : 'cells show results'} that the app could not compute after your edit. A save computes ${count === 1 ? 'it' : 'them'} again.`;
-    staleNote.hidden = false;
-  }
 
   function onStale(count: number) {
     if (count) session?.changes.reportStale();
-    showStale(count);
-  }
-
-  function showUncomputed(recalc: Recalculation | null) {
-    const count = (recalc?.unevaluated?.length ?? 0) + (recalc?.circular?.length ?? 0);
-    if (!count) return;
-    staleNote.textContent = `${count} formula ${count === 1 ? 'cell' : 'cells'} could not be computed here. A spreadsheet app computes ${count === 1 ? 'it' : 'them'} when it opens the saved file.`;
-    staleNote.hidden = false;
+    cellNotes.showStale(count);
   }
 
   let saidDirty = false;
@@ -540,7 +483,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (state.rights.mark) return;
     // The file is written: a render that fails leaves the old page.
     if (session?.changes.isBehind()) await renderAgain().catch((e) => console.warn(e));
-    showUncomputed(recalc);
+    cellNotes.showUncomputed(recalc);
     // else the new page says it, once it is ready
     if (session?.changes.isBehind()) showRefused();
   }
@@ -586,10 +529,10 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     textScale.close();
     parts.close();
     say(null);
-    showStale(0);
+    cellNotes.showStale(0);
     upBtn.hidden = true;
     zoomBar.hidden = true;
-    cutNote.hidden = true;
+    cellNotes.showCut(undefined);
     paintChrome();
   }
 
@@ -602,7 +545,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     state.resume.editing ||= state.editing;
     Object.assign(state, { sheets, cuts, editing: false, canUndo: false, canRedo: false });
     strip.showInTable(false);
-    showStale(0);
+    cellNotes.showStale(0);
     mine.changes.rendered();
     showSheetCut();
     paintChrome();
@@ -875,49 +818,12 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     pane.onFailed(message, detail);
   }
 
-  /*
-    An entry of the open archive, by its path in the archive: opened in this
-    window as the file itself, with the archive one step back, or saved to a
-    file. An entry the engine cannot show stays in the list, so the error
-    panel does not take the way back.
-  */
+  /* An entry opens in this window as the file itself, with the archive one step
+     back. */
   async function openEntry(path: string, save: boolean, label: string) {
-    const mine = session;
-    // One at a time: a double click is two clicks.
-    if (!mine || readingEntry) return;
-    const archive = mine.source();
-    const inline = path.startsWith('data:');
-    const name = inline ? label || 'download' : path.slice(path.lastIndexOf('/') + 1) || path;
-    let bytes: Uint8Array;
-    readingEntry = true;
-    try {
-      try {
-        bytes = inline ? inlineEntry(path) : (await mine.opened.doc.read(path)).bytes;
-      } catch (e) {
-        if (session === mine) say(`${name} could not be read from ${archive.name}: ${errorText(e)}`);
-        return;
-      }
-      if (save) {
-        const target = await platform.pickSaveTarget(name, extensionOf(name));
-        if (!target) return;
-        try {
-          await platform.writeFile(target, bytes);
-        } catch (e) {
-          say(`${name} could not be saved: ${errorText(e)}`);
-        }
-        return;
-      }
-      const type = await detectType(backend, bytes, name);
-      // The archive may have gone while the engine read.
-      if (session !== mine) return;
-      if (!type?.capabilities?.translateHtml) {
-        say(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
-        return;
-      }
-    } finally {
-      readingEntry = false;
-    }
-    await open({ bytes, name, path: null }, { parents: [...parents, { ...archive, entry: path }] });
+    const archive = session?.source();
+    const entry = await archiveEntries.take(path, save, label);
+    if (archive && entry) await open(entry, { parents: [...parents, { ...archive, entry: path }] });
   }
 
   /* Back to the archive the open document came from. */
@@ -988,19 +894,13 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     return true;
   }
 
-  /*
-    Prints the view on screen. The engine renders it once more, with every
-    part laid out and with light colours, and a print window shows it as a
-    top-level page. Tauri prints a top-level page on all three systems, but on
-    macOS not a frame inside one.
-  */
+  /* Prints the view on screen, of a workbook the sheet shown. */
   async function print() {
     const mine = session;
     if (!mine) return;
     const { changes, opened } = mine;
     const { name, bytes: file } = mine.source();
     say(null);
-    let printDoc: OpenDocument | null = null;
     try {
       const bytes = isDirty() || !file ? (await saving.alone(() => collect(mine))).bytes : file.slice();
       if (changes.hasRefused()) {
@@ -1008,28 +908,12 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         // else the new page says it, once it is ready
         if (changes.isBehind()) showRefused();
       }
-      const enums = backend.enums();
-      printDoc = await backend.open(bytes, {
-        lazyLayout: false,
-        editable: false,
-        textDocumentMargin: true,
-        ...SHEET_CAPS,
-        colorScheme: enums.HtmlColorScheme.light,
-        name,
-      });
-      if (opened.password !== null && (await printDoc.isPasswordEncrypted())) await printDoc.decrypt(opened.password);
-      // Of a workbook, only the sheet shown.
-      const views = await printDoc.listViews();
-      const view =
-        views.find((v) => v.name === (state.sheets[state.index] ?? 'document') && (opened.partKind !== 'sheet' || v.name !== 'document')) ??
-        views.find((v) => v.name === 'document') ??
-        views[0];
-      const html = (await printDoc.render(view.index)).html;
-      await platform.startPrint(name, withoutScripts(html));
+      const sheet = opened.partKind === 'sheet' ? state.sheets[state.index] : undefined;
+      const html = await printMarkup(backend, bytes, { name, password: opened.password, sheet });
+      await platform.startPrint(name, html);
     } catch (e) {
       if (session === mine) say(`${name} could not be printed: ${errorText(e)}`);
     } finally {
-      void printDoc?.close().catch(() => {});
       paintChrome();
     }
   }
