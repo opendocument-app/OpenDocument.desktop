@@ -9,7 +9,8 @@ import { clearRecents, forgetRecent, recentFiles, type Recent } from '../recents
 import { choiceButton } from './alert';
 import { controlsOf } from './controls';
 import { timeOf } from './kept-changes';
-import { recentItem, startMarkup, toneOf } from './markup';
+import { toneOf } from './markup/formats';
+import { recentItem, startMarkup } from './markup/start';
 
 const TITLE = 'Start';
 const HINT = 'Make a new document, or open one. You can also drop a file anywhere in this window.';
