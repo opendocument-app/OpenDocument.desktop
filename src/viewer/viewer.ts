@@ -9,23 +9,22 @@
   - The engine is a `Backend`, and every call to it is async.
   - A save writes the file on disk. "Save As" picks a new path.
   - A spreadsheet shows one tab for each sheet, as on Android.
-  - The landing panel lists the recent documents.
   - The menu and the window belong to `shell.ts`, which has a viewer for each
-    document and one for the start screen.
+    document. The start screen is `start-screen.ts`.
 */
 import type { Backend, OpenDocument, Recalculation, View } from '../core/backend';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
-import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
-import { choiceButton, createAlert } from './alert';
+import { forgetRecent, rememberRecent } from '../recents';
+import { createAlert } from './alert';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
 import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
 import { createEditStrip } from './edit-strip';
-import { createKeptChanges, timeOf } from './kept-changes';
+import { createKeptChanges } from './kept-changes';
 import { createLeaving } from './leaving';
-import { paneMarkup, recentItem, toneOf } from './markup';
-import type { Elsewhere, PaneEvents } from './shell';
+import { paneMarkup, toneOf } from './markup';
+import type { PaneEvents } from './shell';
 import {
   detectType,
   extensionOf,
@@ -37,6 +36,7 @@ import {
   SHEET_CAPS,
   type Rights,
 } from './open-document';
+import { createOpeningPanel } from './opening-panel';
 import { createParts } from './parts';
 import { createSaving } from './saving';
 import { createSearch } from './search';
@@ -47,11 +47,6 @@ import { createTextScale, keptTextScale } from './text-scale';
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
-
-const DROP_ACTIVE = ['border-primary', 'bg-primary-container/30'];
-
-const IDLE_TITLE = 'Start';
-const IDLE_HINT = 'Make a new document, or open one. You can also drop a file anywhere in this window.';
 
 /*
   What the window says when the page refuses an edit. The page reports a
@@ -147,15 +142,13 @@ export interface ViewerOptions {
   /** A second engine, which makes the checkpoints. So one that fails takes
       nothing from the open document. */
   keeper: Backend;
-  /** On the start screen: opens each document in a pane of its own. */
-  elsewhere?: Elsewhere;
-  /** What the viewer of a document tells the shell. */
-  pane?: PaneEvents;
+  /** What it tells the shell. */
+  pane: PaneEvents;
 }
 
 export type Viewer = ReturnType<typeof mountViewer>;
 
-export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOptions) {
+export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   /** Ends what listens outside of the root, for a viewer that goes. */
   const life = new AbortController();
   const { signal } = life;
@@ -165,22 +158,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   const panel = find('panel');
   const home = find('home');
-  const zone = find('zone');
-  const spinner = find('spinner');
-  const idleIcon = find('idle-icon');
-  const status = find('status');
-  const hint = find('hint');
-  const actions = find('actions');
-  const passwordForm = find<HTMLFormElement>('password');
-  const passwordInput = find<HTMLInputElement>('password-input');
-  const passwordCancelBtn = find<HTMLButtonElement>('password-cancel');
-  const uploadIcon = find('icon-upload');
-  const lockIcon = find('icon-lock');
-  const pickBtn = find<HTMLButtonElement>('pick');
-  const blankBtns = all<HTMLButtonElement>('blank');
-  const recentsBox = find('recents');
-  const recentsList = find('recents-list');
-  const recentsClearBtn = find<HTMLButtonElement>('recents-clear');
   const result = find('result');
   const frameHost = find('frame-host');
   const filename = find('filename');
@@ -192,7 +169,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const zoomLabel = find<HTMLButtonElement>('zoom-level');
   const cutNote = find('cut');
   const staleNote = find('stale');
-  const keptList = find('kept');
   const penBtn = find<HTMLButtonElement>('pen');
   const penIcon = find('pen-icon');
   const penDone = find('pen-done');
@@ -223,11 +199,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /** A slide show runs. */
   let presenting = false;
 
-  let passwordAnswer: ((password: string) => void) | null = null;
   const isDirty = () => session?.changes.dirty() ?? false;
   const canChange = () => state.rights.edit || state.rights.mark;
   /** False for a document beside or behind the one in use: it must not take the focus. */
-  const inFront = () => pane?.isActive() !== false;
+  const inFront = () => pane.isActive();
 
   const frame = createDocumentFrame(frameHost, signal, {
     renderer: onRendererEvent,
@@ -235,15 +210,15 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       session?.changes.take(log);
       paintChrome();
     },
-    focus: () => pane?.onTouch(),
+    focus: () => pane.onTouch(),
     press() {
-      pane?.onTouch();
+      pane.onTouch();
       closePopups();
       parts.hideMenu();
     },
     escape: closeTopmost,
     find: () => search.open(),
-    next: (step) => pane?.onNext(step),
+    next: (step) => pane.onNext(step),
     table: (inside) => strip.showInTable(inside),
     link: platform.openLink,
     entry(path, save, name) {
@@ -254,7 +229,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   const { say, asks } = createAlert(root, (message) => {
     // Its bar does not show now.
-    if (!inFront()) pane?.onAlert(message);
+    if (!inFront()) pane.onAlert(message);
   });
 
   const search = createSearch(root, frame);
@@ -305,7 +280,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     session: () => session,
     canSave: canChange,
     collect,
-    isOpenElsewhere: async (path) => (await pane?.isOpen(path)) ?? false,
+    isOpenElsewhere: (path) => pane.isOpen(path),
     say,
     begin() {
       saveBtn.disabled = true;
@@ -340,7 +315,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     session: () => session,
     page: () => state,
     isOpening: () => busy,
-    asks: () => pane?.onAsk(),
+    asks: () => pane.onAsk(),
     say,
     save: saving.save,
     alone: saving.alone,
@@ -351,7 +326,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     filename.textContent = name;
     kindDot.className = `${kindDot.dataset.viewerKind} ${toneOf(name)}`;
     // An entry stands for its archive.
-    pane?.onDocument({ name, path: path ?? parents[0]?.path ?? null });
+    pane.onDocument({ name, path: path ?? parents[0]?.path ?? null });
   }
 
   function showResult(on: boolean) {
@@ -359,61 +334,21 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     home.hidden = on;
     result.hidden = !on;
     for (const el of openOnly) el.hidden = !on;
-    pane?.onShown();
-    if (!on && !pane) paintRecents();
+    pane.onShown();
   }
+
+  const openingPanel = createOpeningPanel(root, {
+    isInFront: inFront,
+    cancel() {
+      if (parents.length) void backToArchive();
+      else pane.onFailed();
+    },
+  });
 
   /* The message can paint before the engine starts a long call. */
   function setBusy(message: string) {
-    passwordForm.hidden = true;
-    spinner.hidden = false;
-    idleIcon.hidden = true;
-    actions.hidden = true;
-    hint.hidden = true;
-    status.textContent = message;
-    status.classList.remove('text-red-600', 'dark:text-red-400');
+    openingPanel.busy(message);
     return nextFrame();
-  }
-
-  function setIdle(message: string, detail: string, isError = false) {
-    passwordForm.hidden = true;
-    uploadIcon.hidden = false;
-    lockIcon.hidden = true;
-    spinner.hidden = true;
-    idleIcon.hidden = !isError;
-    actions.hidden = false;
-    hint.hidden = false;
-    status.textContent = message;
-    hint.textContent = detail;
-    status.classList.toggle('text-red-600', isError);
-    status.classList.toggle('dark:text-red-400', isError);
-    if (pane) return;
-    paintRecents();
-    void paintKept();
-  }
-
-  function paintRecents() {
-    const list = recentFiles();
-    recentsBox.hidden = list.length === 0;
-    recentsList.replaceChildren();
-    for (const r of list) {
-      const holder = document.createElement('template');
-      holder.innerHTML = recentItem().trim();
-      const item = holder.content.firstElementChild as HTMLElement;
-      const badge = item.querySelector('[data-viewer-recent-badge]')!;
-      const dot = r.name.lastIndexOf('.');
-      badge.textContent = dot < 0 ? '' : r.name.slice(dot + 1, dot + 5);
-      badge.classList.add(toneOf(r.name));
-      item.querySelector('[data-viewer-recent-name]')!.textContent = r.name;
-      item.querySelector('[data-viewer-recent-path]')!.textContent = platform.dirName(r.path);
-      item.title = r.path;
-      item.querySelector('[data-viewer-recent-open]')!.addEventListener('click', () => void openPath(r.path));
-      item.querySelector('[data-viewer-recent-forget]')!.addEventListener('click', () => {
-        forgetRecent(r.path);
-        paintRecents();
-      });
-      recentsList.append(item);
-    }
   }
 
   /* Resolves once what changed is painted. */
@@ -428,31 +363,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       requestAnimationFrame(() => requestAnimationFrame(finish));
       setTimeout(finish, 50);
     });
-
-  /* Fails where the open that asks is overtaken. */
-  function askPassword(name: string, wrong: boolean, signal: AbortSignal): Promise<string> {
-    // An archive entry asks while the archive's result is still up.
-    showResult(false);
-    spinner.hidden = true;
-    idleIcon.hidden = false;
-    actions.hidden = true;
-    hint.hidden = false;
-    status.textContent = wrong ? 'That password is not correct' : `${name} is password-protected`;
-    hint.textContent = wrong
-      ? `Type the password of ${name} again.`
-      : 'Type its password. The document is decrypted on this computer.';
-    status.classList.toggle('text-red-600', wrong);
-    status.classList.toggle('dark:text-red-400', wrong);
-    uploadIcon.hidden = true;
-    lockIcon.hidden = false;
-    passwordForm.hidden = false;
-    passwordInput.value = '';
-    if (inFront()) passwordInput.focus();
-    return new Promise((resolve, reject) => {
-      passwordAnswer = resolve;
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-  }
 
   function showCut(cut: View['sheetCut']) {
     if (!cut) {
@@ -512,7 +422,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     const unsaved = dirty || session?.source().path === null;
     if (dirty !== saidDirty) {
       saidDirty = !saidDirty;
-      pane?.onDirty(saidDirty);
+      pane.onDirty(saidDirty);
     }
     paintPen();
     saveBtn.hidden = !(canChange() && (editing || unsaved));
@@ -635,7 +545,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Opens a checkpoint as the document: not saved yet, and a save goes to the
      original. If the original changed since, a save asks for another place. */
   async function restore(kept: platform.Checkpoint): Promise<void> {
-    if (elsewhere) return elsewhere.restore(kept);
     if (keptChanges.id() === kept.id || !(await leaving.mayGo())) return;
     const { signal: current } = opening;
     let found: Awaited<ReturnType<typeof keptChanges.load>> = null;
@@ -656,34 +565,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     leaving.stay();
     if (session) say(message);
     else await failed(message ?? '', '');
-  }
-
-  /* The checkpoints on the start screen. */
-  async function paintKept() {
-    const list = await platform.checkpoints().catch(() => []);
-    keptList.hidden = !list.length;
-    keptList.replaceChildren(
-      ...list.map((kept) => {
-        const row = document.createElement('li');
-        row.className = 'flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm';
-        row.title = kept.path ?? '';
-        const text = document.createElement('span');
-        text.className = 'min-w-0 flex-1 basis-56';
-        const name = document.createElement('span');
-        name.className = 'block truncate font-medium';
-        name.textContent = kept.name;
-        const when = document.createElement('span');
-        when.className = 'block text-xs text-on-surface-variant';
-        when.textContent = `Unsaved changes from ${timeOf(kept.time)} were kept.`;
-        text.append(name, when);
-        row.append(
-          text,
-          choiceButton(['Restore', () => void restore(kept)]),
-          choiceButton(['Discard', () => void platform.discardCheckpoint(kept.id).then(paintKept)]),
-        );
-        return row;
-      }),
-    );
   }
 
   function teardown() {
@@ -926,7 +807,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const request = { name: src.name, bytes: src.bytes, password, darken, textScale: keptTextScale() };
       const opened = await openDocument(backend, request, current, {
         busy: setBusy,
-        askPassword: (wrong) => askPassword(src.name, wrong, current),
+        askPassword(wrong) {
+          // An archive entry asks while the archive is still up.
+          showResult(false);
+          return openingPanel.askPassword(src.name, wrong, current);
+        },
       });
       session = createSession(opened, src, frame, { editing: () => state.editing, handedOver: keptChanges.update });
       if (kept && !isStill(backend, kept.kind, opened.mimeType)) throw new OpenError(NOT_RESTORED, '');
@@ -987,8 +872,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       detail = '';
     }
     busy = false;
-    if (pane) return pane.onFailed(message, detail);
-    setIdle(message, detail, true);
+    pane.onFailed(message, detail);
   }
 
   /*
@@ -1054,7 +938,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   async function openPath(path: string, position: unknown = null): Promise<void> {
     const name = platform.baseName(path);
-    if (elsewhere) return elsewhere.open((v) => v.openPath(path, position), name, path);
     showResult(false);
     void setBusy(`Reading ${name}…`);
     opening.abort();
@@ -1075,20 +958,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     await open({ bytes, name, path, origin }, { position });
   }
 
-  async function pickAndOpen() {
-    // The engine says which types there are.
-    await backend.load().catch(() => {});
-    let extensions = ['*'];
-    try {
-      extensions = [...new Set(backend.fileTypes().flatMap((t) => (t.capabilities?.translateHtml ? t.extensions : [])))];
-    } catch {
-      // Any file, then. Opening it says what is wrong with the engine.
-    }
-    for (const path of await platform.pickFiles(extensions)) await openPath(path);
-  }
-
   async function openBlank(name: string): Promise<void> {
-    if (elsewhere) return elsewhere.open((v) => v.openBlank(name), name);
     await open({ bytes: null, name, path: null });
   }
 
@@ -1172,43 +1042,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     say('The new setting applies to the next document. Save this one first to see it here.', 'warn');
   }
 
-  // The landing panel.
-  pickBtn.addEventListener('click', () => void pickAndOpen());
-  for (const btn of blankBtns) {
-    btn.addEventListener('click', () => void openBlank(`Untitled.${btn.dataset.viewerBlank ?? 'odt'}`));
-  }
-  recentsClearBtn.addEventListener('click', () => {
-    clearRecents();
-    paintRecents();
-  });
-
-  passwordForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const answer = passwordAnswer;
-    passwordAnswer = null;
-    const value = passwordInput.value;
-    passwordInput.value = '';
-    answer?.(value);
-  });
-  function cancelPassword() {
-    if (parents.length) {
-      void backToArchive();
-      return;
-    }
-    pane?.onFailed();
-  }
-  passwordCancelBtn.addEventListener('click', cancelPassword);
-  passwordInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') cancelPassword();
-  });
-
   upBtn.addEventListener('click', () => void openParent());
-
-  /* A file is dragged over the window. */
-  function highlight(on: boolean) {
-    zone.classList.toggle('border-dashed', !on);
-    for (const c of DROP_ACTIVE) zone.classList.toggle(c, on);
-  }
 
   penBtn.addEventListener('click', () => setMode(!state.editing));
   saveBtn.addEventListener('click', () => void saving.save());
@@ -1294,9 +1128,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     }
   }
 
-  // The viewer of a document opens one at once, and shows no start screen.
-  if (pane) actions.hidden = true;
-  else setIdle(IDLE_TITLE, IDLE_HINT);
   showResult(false);
 
   return {
@@ -1309,22 +1140,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     mayGo: leaving.mayGo,
     stay: leaving.stay,
     menu,
-    highlight,
-    pick: () => void pickAndOpen(),
-    /** Says on the start screen what did not open. */
-    fail: (message: string, detail: string) => setIdle(message, detail, true),
     /** Says it over the document. False where a question is there already. */
     warn(message: string) {
       if (asks()) return false;
       say(message, 'warn');
       return true;
-    },
-    /** The start screen shows again: looks for recent files and checkpoints, and
-     *  what did not open is old. */
-    refresh() {
-      setIdle(IDLE_TITLE, IDLE_HINT);
-      paintRecents();
-      void paintKept();
     },
     focus: frame.focus,
     setDarken(on: boolean) {

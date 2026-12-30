@@ -209,15 +209,20 @@ function tile(t: (typeof BLANKS)[number]) {
 </div>`;
 }
 
-function bar() {
-  return `
-<div class="flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2">
+const barClass = 'flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2';
+
+/* What a bar shows without a document: the name of the app, and the tabs. */
+const home = () => `
   <div data-viewer-home class="flex h-7 shrink-0 items-center gap-2 font-semibold tracking-tight">
     ${logo('h-7 w-7')}
     <span class="hidden text-sm sm:inline [[data-tabs]_&]:hidden">OpenDocument&nbsp;Reader</span>
   </div>
-  <!-- Where the start screen shows the tabs. -->
-  <div data-shell-tabs class="flex min-w-0 flex-1 empty:hidden"></div>
+  <div data-shell-tabs class="flex min-w-0 flex-1 empty:hidden"></div>`;
+
+function bar() {
+  return `
+<div class="${barClass}">
+  ${home()}
   <div data-viewer-open hidden class="flex min-w-0 flex-1 items-center gap-3">
     <span data-viewer-kind="h-2.5 w-2.5 shrink-0 rounded-full bg-current [[data-tabs]_&]:hidden" class="h-2.5 w-2.5 shrink-0 rounded-full bg-current"></span>
     <button data-viewer-up hidden type="button" class="${round}">${icon('chevron', 'h-4 w-4 rotate-90')}</button>
@@ -651,38 +656,48 @@ function bar() {
 <p data-viewer-cut hidden class="shrink-0 border-b border-outline-variant bg-surface-variant/40 px-4 py-2 text-xs leading-relaxed text-on-surface-variant"></p>`;
 }
 
-/*
-  The start screen, as on the web app: new documents first, then a way to
-  open a file, then the recent documents. The whole window takes a drop; the
-  border of the zone is transparent until a file is dragged over it.
-*/
-function panel() {
-  return `
+/* What a pane shows without a document. The whole of it takes a drop; its
+   border is transparent until a file is dragged over it. */
+const panel = (icon: string, title: string, rest: string) => `
 <div data-viewer-panel class="h-full">
   <div data-viewer-zone class="h-full overflow-y-auto border-2 border-transparent transition-colors">
     <div class="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
       <div class="flex items-center">
-        <div data-viewer-spinner hidden class="mr-4 h-8 w-8 shrink-0 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
-        <!-- The idle state has no icon; the lock shows for an encrypted document. -->
-        <div data-viewer-idle-icon class="shrink-0">
-          <span data-viewer-icon-upload class="hidden"></span>
-          <span data-viewer-icon-lock hidden class="mr-4 flex h-10 w-10 items-center justify-center rounded-full bg-primary-container text-on-primary-container">${icon('lock', 'h-5 w-5')}</span>
-        </div>
+        ${icon}
         <div class="min-w-0">
-          <h1 data-viewer-status class="text-2xl font-semibold tracking-tight">Start</h1>
+          <h1 data-viewer-status class="text-2xl font-semibold tracking-tight">${title}</h1>
           <p data-viewer-hint class="mt-1 text-sm text-on-surface-variant"></p>
         </div>
       </div>
+${rest}
+    </div>
+  </div>
+</div>`;
 
+/* A document that opens, or asks for its password. */
+const openingPanel = () =>
+  panel(
+    `<div data-viewer-spinner class="mr-4 h-8 w-8 shrink-0 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
+        <span data-viewer-lock hidden class="mr-4 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container">${icon('lock', 'h-5 w-5')}</span>`,
+    '',
+    `
       <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col gap-3">
         <input data-viewer-password-input aria-label="Password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
         <div class="flex items-center gap-3">
           <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
           <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
         </div>
-      </form>
+      </form>`,
+  );
 
-      <div data-viewer-actions class="mt-10 flex flex-col gap-10">
+/* As on the web app: new documents first, then a way to open a file, then the
+   recent documents. */
+const startPanel = () =>
+  panel(
+    '',
+    'Start',
+    `
+      <div class="mt-10 flex flex-col gap-10">
         <ul
           data-viewer-kept
           hidden
@@ -710,11 +725,8 @@ function panel() {
           </div>
           <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-2xl border border-outline-variant"></ul>
         </section>
-      </div>
-    </div>
-  </div>
-</div>`;
-}
+      </div>`,
+  );
 
 /* The sheets of a workbook under the document, one shown at a time. While the
    pen is down the row also takes a new sheet, and the arrow opens the menu that
@@ -833,11 +845,19 @@ function overviewMenu() {
 
 /* A pane: the start screen, or a document. Its parts are cells of the grid of
    the window (see `styles.css`). */
+/** The start screen. */
+export function startMarkup() {
+  return `
+<div data-pane-head><div class="${barClass}">${home()}</div></div>
+<div data-pane-main class="min-h-0 min-w-0">${startPanel()}</div>`;
+}
+
+/** A document. */
 export function paneMarkup() {
   return `
 <div data-pane-head>${bar()}</div>
 <div data-pane-main class="min-h-0 min-w-0">
-  ${panel()}
+  ${openingPanel()}
   <div data-viewer-result hidden class="flex h-full">
     ${overview()}
     <div data-viewer-frame-host class="h-full min-w-0 flex-1 bg-surface-container"></div>
@@ -847,7 +867,7 @@ export function paneMarkup() {
 <div data-pane-foot class="min-w-0">${sheets()}</div>`;
 }
 
-/* The viewer fills the type, the name and the folder as text, never as markup. */
+/* The start screen fills the type, the name and the folder as text, never as markup. */
 export function recentItem() {
   return `
 <li class="group flex items-center bg-surface transition-colors hover:bg-surface-container">

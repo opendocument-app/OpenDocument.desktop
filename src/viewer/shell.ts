@@ -15,6 +15,7 @@ import { darkenDocuments } from '../preferences';
 import { icon } from './icons';
 import type { Moved } from './leaving';
 import { toneOf } from './markup';
+import type { StartScreen, StartScreenHost } from './start-screen';
 import type { Viewer } from './viewer';
 
 /** Room for tabs and for two documents beside each other. */
@@ -60,18 +61,9 @@ export interface PaneEvents {
 
 type Job = (viewer: Viewer) => Promise<void>;
 
-/** What the start screen does with a document. */
-export interface Elsewhere {
-  /** Opens it in a pane of its own. A `path` that is open already shows. */
-  open(job: Job, name: string, path?: string): Promise<void>;
-  /** Opens a checkpoint, in the tab of its file where that is open. */
-  restore(kept: platform.Checkpoint): Promise<void>;
-}
-
 export interface ShellOptions {
   stage: HTMLElement;
-  /** The viewer of the start screen; what it opens goes to `elsewhere`. */
-  home(root: HTMLElement, elsewhere: Elsewhere): Viewer;
+  start(root: HTMLElement, host: StartScreenHost): StartScreen;
   mount(root: HTMLElement, pane: PaneEvents): Viewer;
 }
 
@@ -99,7 +91,7 @@ function ago(time: number) {
   return minutes > -60 ? say.format(minutes, 'minute') : say.format(Math.round(minutes / 60), 'hour');
 }
 
-export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
+export function startShell({ stage, start, mount }: ShellOptions) {
   const homeRoot = element('div', '');
   stage.append(homeRoot);
   const docs: Doc[] = [];
@@ -136,7 +128,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   list.ariaLabel = 'Open documents';
   document.body.append(list);
 
-  const home = mountHome(homeRoot, { open, restore });
+  const home = start(homeRoot, { openFile, openBlank, restore });
 
   function dot() {
     const el = element('span', 'h-2 w-2 shrink-0 rounded-full bg-primary');
@@ -383,10 +375,9 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       const kept = (await platform.checkpoints()).find((c) => c.id === moved.kept);
       if (kept) await restore(kept);
     } else if (moved.path) {
-      const { path, position } = moved;
-      await open((v) => v.openPath(path, position), platform.baseName(path), path);
+      await openFile(moved.path, moved.position);
     } else {
-      await open((v) => v.openBlank(moved.name), moved.name);
+      await openBlank(moved.name);
     }
   }
 
@@ -440,7 +431,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     add.append('Open a file');
     add.addEventListener('click', () => {
       showList(false);
-      home.pick();
+      void home.pick();
     });
     // The one shown, then the last seen. The tabs keep the order they opened in.
     const seen = (doc: Doc) => (doc === active ? Infinity : doc.seen);
@@ -589,22 +580,31 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
     run(doc, job);
   }
 
+  function openFile(path: string, position: unknown = null) {
+    return open((v) => v.openPath(path, position), platform.baseName(path), path);
+  }
+
+  /* A new document of the type that the name states. */
+  function openBlank(name: string) {
+    return open((v) => v.openBlank(name), name);
+  }
+
   async function openPaths(paths: string[]) {
     for (const path of paths) {
       if (path.startsWith(MOVED_PREFIX)) await takeMoved(JSON.parse(path.slice(MOVED_PREFIX.length)));
-      else await home.openPath(path);
+      else await openFile(path);
     }
   }
 
   /* The menu bar. What is not here is for the document in front. */
   void platform.setMenuCheck('darken', darkenDocuments.get());
   function menu(id: string) {
-    if (id.startsWith('new-') && id !== 'new-window') return void home.openBlank(`Untitled.${id.slice(4)}`);
+    if (id.startsWith('new-') && id !== 'new-window') return void openBlank(`Untitled.${id.slice(4)}`);
     switch (id) {
       case 'new-window':
         return void platform.openWindows([]);
       case 'open':
-        return home.pick();
+        return void home.pick();
       case 'close-document':
         // On the start screen: back to the documents, or the window goes.
         if (active) void close(active);
