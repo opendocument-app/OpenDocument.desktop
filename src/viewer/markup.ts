@@ -272,7 +272,6 @@ function bar() {
       </span>
       <span data-viewer-pen-done hidden class="sr-only sm:not-sr-only">Done</span>
     </button>
-    <button data-viewer-reset type="button" aria-label="Close this document" title="Close this document" class="${round}">${icon('close')}</button>
   </div>
 </div>
 
