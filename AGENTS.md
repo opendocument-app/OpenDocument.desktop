@@ -19,6 +19,7 @@ src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worke
 src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
 src/viewer/viewer.ts       one document: open, render, sheets, search, zoom, edit, save, print
 src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's buttons, the menu button
+src/viewer/document-frame.ts the frame of the rendered document, and the talk with it
 src/viewer/page.ts         what the parts of the viewer may ask of the rendered document
 src/viewer/parts.ts        what the overview lists, its pictures, the changes to the parts
 src/viewer/overview.ts     the overview itself: the list, its menu, the drag
