@@ -2668,6 +2668,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   */
   async function print() {
     if (!currentDoc || !source) return;
+    const doc = currentDoc;
     showAlert(null);
     let printDoc: OpenDocument | null = null;
     try {
@@ -2697,9 +2698,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const html = (await printDoc.render(view.index)).html;
       await platform.startPrint(source.name, withoutScripts(html));
     } catch (e: any) {
-      showAlert(`${source.name} could not be printed: ${e?.message ?? e}`);
+      if (currentDoc === doc) showAlert(`${source.name} could not be printed: ${e?.message ?? e}`);
     } finally {
-      void printDoc?.close();
+      void printDoc?.close().catch(() => {});
       paintChrome();
     }
   }
@@ -2976,11 +2977,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       if (await doc.isPasswordEncrypted()) await doc.decrypt(savePassword ?? '');
       for (const log of logs) await applyLog(doc, log);
       const views = (await doc.listViews()).slice(1);
-      if (mine !== overviewTurn) return void doc.close();
+      if (mine !== overviewTurn) return void doc.close().catch(() => {});
       dropPictures();
       pictures = { doc, views };
     } catch (e) {
-      void doc.close();
+      void doc.close().catch(() => {});
       throw e;
     }
   }

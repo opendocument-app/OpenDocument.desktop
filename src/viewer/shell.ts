@@ -595,8 +595,7 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
   }
 
   /* The menu bar. What is not here is for the document in front. */
-  let darken = platform.setting('darken', true);
-  void platform.setMenuCheck('darken', darken);
+  void platform.setMenuCheck('darken', platform.setting('darken', true));
   void platform.onMenu((id) => {
     if (id.startsWith('new-') && id !== 'new-window') return void home.openBlank(`Untitled.${id.slice(4)}`);
     switch (id) {
@@ -619,13 +618,15 @@ export function startShell({ stage, home: mountHome, mount }: ShellOptions) {
       case 'move-tab':
         if (active) void moveOut(active);
         return;
-      case 'darken':
-        // The check item toggles itself. The window keeps the setting.
-        darken = !darken;
+      case 'darken': {
+        // The check item toggles itself. The windows share the setting, so
+        // another one can have changed it.
+        const darken = !platform.setting('darken', true);
         platform.setSetting('darken', darken);
         void platform.setMenuCheck('darken', darken);
         for (const doc of docs) doc.viewer.setDarken(darken);
         return;
+      }
       default:
         active?.viewer.menu(id);
     }

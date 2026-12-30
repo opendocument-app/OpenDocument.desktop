@@ -141,9 +141,15 @@ fn open_window(
 
 /// Tells which files the calling window has open.
 #[tauri::command]
-fn tell_open(window: WebviewWindow, state: tauri::State<'_, State>, paths: Vec<String>) {
+fn tell_open(
+    window: WebviewWindow,
+    state: tauri::State<'_, State>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    refuse_print_window(&window)?;
     let mut shared = state.shared.lock().unwrap();
     shared.open.insert(window.label().to_string(), paths);
+    Ok(())
 }
 
 fn real(path: &str) -> PathBuf {
@@ -194,7 +200,8 @@ fn open_at(
     window: WebviewWindow,
     state: tauri::State<'_, State>,
     path: String,
-) -> (Option<String>, bool) {
+) -> Result<(Option<String>, bool), String> {
+    refuse_print_window(&window)?;
     let wanted = real(&path);
     let open = state.shared.lock().unwrap().open.clone();
     let has = |paths: &Vec<String>| paths.iter().find(|p| real(p) == wanted).cloned();
@@ -202,7 +209,7 @@ fn open_at(
     let elsewhere = open
         .iter()
         .any(|(label, paths)| label != window.label() && has(paths).is_some());
-    (here, elsewhere)
+    Ok((here, elsewhere))
 }
 
 fn new_document_window(
