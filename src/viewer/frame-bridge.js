@@ -152,6 +152,7 @@
 
   // A press in the document closes what the window has open over it, such as the palette.
   document.addEventListener('pointerdown', function () { post({ type: 'press' }); }, true);
+  window.addEventListener('focus', function () { post({ type: 'focus' }); });
 
   /*
     Escape leaves whatever mode the pen turned on, unless something in the
@@ -160,6 +161,14 @@
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape' && !event.defaultPrevented) post({ type: 'escape' });
   });
+
+  /* Ctrl+Tab goes to the next document of the window. */
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' || !event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    post({ type: 'next', step: event.shiftKey ? -1 : 1 });
+  }, true);
 
   /*
     Ctrl+F and Cmd+F open the search strip of the viewer, not the find of the

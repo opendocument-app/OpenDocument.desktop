@@ -47,6 +47,12 @@ export class WasmBackend implements Backend {
     });
   }
 
+  /** A call about a document. It went with its worker, so it starts no other. */
+  callOpen<T>(worker: Worker | null, message: Record<string, unknown>): Promise<T> {
+    if (worker === this.worker) return this.call<T>(message);
+    return Promise.reject(new EngineError('Closed', 'The engine was stopped.'));
+  }
+
   load(): Promise<void> {
     this.loading ??= this.call<typeof this.info>({ op: 'load' }).then(
       (info) => {
@@ -96,24 +102,25 @@ export class WasmBackend implements Backend {
       { op: 'open', bytes, options },
       [bytes.buffer as ArrayBuffer],
     );
-    return new WasmDocument(this, handle, fileType);
+    return new WasmDocument(this, this.worker, handle, fileType);
   }
 
   async create(fileType: number, config: HtmlConfig): Promise<OpenDocument> {
     const created = await this.call<{ handle: number; fileType: number }>({ op: 'create', fileType, config });
-    return new WasmDocument(this, created.handle, created.fileType);
+    return new WasmDocument(this, this.worker, created.handle, created.fileType);
   }
 }
 
 class WasmDocument implements OpenDocument {
   constructor(
     private backend: WasmBackend,
+    private worker: Worker | null,
     private handle: number,
     public fileType: number,
   ) {}
 
   private call<T>(method: string, ...args: unknown[]) {
-    return this.backend.call<T>({ op: 'call', handle: this.handle, method, args });
+    return this.backend.callOpen<T>(this.worker, { op: 'call', handle: this.handle, method, args });
   }
 
   isPasswordEncrypted() {
@@ -159,6 +166,6 @@ class WasmDocument implements OpenDocument {
     return this.call<Uint8Array>('annotate', annotations);
   }
   close() {
-    return this.backend.call<void>({ op: 'close', handle: this.handle });
+    return this.backend.callOpen<void>(this.worker, { op: 'close', handle: this.handle });
   }
 }
