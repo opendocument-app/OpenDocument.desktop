@@ -3,14 +3,9 @@
   text, the count and the way to the next hit.
 */
 import { controlsOf } from './controls';
-import type { Page } from './page';
+import type { Page, SearchChangeDetail } from './page';
 
-/** What the page says of the search under way. */
-export interface Hits {
-  count?: number;
-  current?: number;
-  complete?: boolean;
-}
+const NO_HITS: SearchChangeDetail = { count: 0, current: -1, complete: true };
 
 /** The quiet time after a key before the search starts. */
 const QUIET_MS = 200;
@@ -42,7 +37,7 @@ export function createSearch(root: HTMLElement, page: Page) {
     openBtn.setAttribute('aria-expanded', 'false');
     if (input.value) page.call('resetSearch');
     input.value = '';
-    paintHits({});
+    paintHits(NO_HITS);
   }
 
   function start() {
@@ -58,13 +53,12 @@ export function createSearch(root: HTMLElement, page: Page) {
     else page.call('resetSearch');
   }
 
-  function paintHits(hits: Hits) {
-    const total = Number(hits.count) || 0;
-    const more = hits.complete === false;
+  /** What the page says of the search under way. */
+  function paintHits({ count: total, current, complete }: SearchChangeDetail) {
     previousBtn.disabled = nextBtn.disabled = total === 0;
     if (!input.value) count.textContent = '';
-    else if (total === 0) count.textContent = more ? 'Searching…' : 'No hits';
-    else count.textContent = `${(hits.current ?? 0) + 1} of ${total.toLocaleString()}${more ? '…' : ''}`;
+    else if (total === 0) count.textContent = complete ? 'No hits' : 'Searching…';
+    else count.textContent = `${current + 1} of ${total.toLocaleString()}${complete ? '' : '…'}`;
   }
 
   openBtn.addEventListener('click', () => (strip.hidden ? open() : close()));

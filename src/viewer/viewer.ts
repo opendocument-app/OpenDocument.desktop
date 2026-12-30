@@ -13,6 +13,7 @@
     document. The start screen is `start-screen.ts`.
 */
 import type { Backend, OpenDocument, Recalculation, View } from '../core/backend';
+import { errorText } from '../errors';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { forgetRecent, rememberRecent } from '../recents';
@@ -37,6 +38,7 @@ import {
   type Rights,
 } from './open-document';
 import { createOpeningPanel } from './opening-panel';
+import type { PageCapabilities, PageEvent, ReadingPosition } from './page';
 import { createParts } from './parts';
 import { createSaving } from './saving';
 import { createSearch } from './search';
@@ -100,7 +102,7 @@ interface OpenHow {
   /** It is this checkpoint. */
   kept?: platform.Checkpoint;
   /** Where the reader was in it. */
-  position?: unknown;
+  position?: ReadingPosition | null;
   /** The entry of an archive that takes the focus. */
   entry?: string;
 }
@@ -121,7 +123,7 @@ interface PageState {
   index: number;
   /** What a new page does once it is ready: it goes to the edit mode, to the
       place of the reader, and to an entry. */
-  resume: { editing: boolean; position: unknown; entry: string | null };
+  resume: { editing: boolean; position: ReadingPosition | null; entry: string | null };
 }
 
 const newState = (): PageState => ({
@@ -205,7 +207,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   const inFront = () => pane.isActive();
 
   const frame = createDocumentFrame(frameHost, signal, {
-    renderer: onRendererEvent,
+    told: onPageEvent,
     taken(log) {
       session?.changes.take(log);
       paintChrome();
@@ -617,7 +619,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (!mine || session !== mine || mine.changes.inPage()) return;
     await render(async () => {
       if (!(await holdStill(mine)) || session !== mine) return false;
-      state.resume.position = position;
+      state.resume.position = position ?? null;
       return true;
     });
   }
@@ -652,44 +654,44 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     The document is there and says what it offers. The engine answered for the
     format and the document; the page answers for the markup it was given.
   */
-  async function onReady(page: any) {
+  async function onReady(page: PageCapabilities) {
     const stays = frame.watch();
     const { rights, resume } = state;
-    const edit = rights.edit && page?.editing?.editable === true;
-    const calls: string[] = edit ? page.editing.gestures : [];
-    const [zoom, shown, scale, layouts] = await Promise.all([
+    const editing = rights.edit && page.editing?.editable ? page.editing : null;
+    const calls = editing?.gestures ?? [];
+    const [zoom, shown, scale, slideLayouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
       session?.opened.parts === 'sheet' ? ask('getPage').catch(() => 0) : 0,
-      page?.textScale ? ask('getTextScale').catch(() => null) : null,
+      page.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
     ]);
     if (!stays()) return;
 
-    const mark = rights.mark && page?.annotation === true;
+    const mark = rights.mark && page.annotation;
     state.rights = {
-      edit,
+      edit: editing !== null,
       mark,
       arrange: rights.arrange && mark,
-      present: rights.present && page?.presentation === true,
+      present: rights.present && page.presentation,
     };
     state.offers = {
       calls,
-      formats: calls.includes('format') ? page.editing.formats : [],
-      sheet: page?.sheets === true,
-      slideLayouts: Array.isArray(layouts) ? layouts.map(String) : [],
+      formats: calls.includes('format') ? editing!.formats : [],
+      sheet: page.sheets,
+      slideLayouts,
       drawing: session?.opened.drawing === true,
       marks: mark,
     };
-    state.index = Number(shown) || 0;
+    state.index = shown ?? 0;
     strip.offer(state.offers);
-    textScale.show(typeof scale === 'number' ? scale : null);
-    search.offer(page?.search === true);
-    paintZoom(Number(zoom) || 1);
+    textScale.show(scale);
+    search.offer(page.search);
+    paintZoom(zoom);
     zoomBar.hidden = false;
     paintChrome();
     void parts.refresh();
     state.resume = newState().resume;
-    if (resume.editing && edit) setMode(true);
+    if (resume.editing && editing) setMode(true);
     // after the mode, which takes the last message away
     showRefused();
     if (resume.position) call('setPosition', resume.position);
@@ -699,32 +701,32 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     }
   }
 
-  function takeSheetNames(names: unknown) {
-    if (!Array.isArray(names) || !names.length) return;
-    state.sheets = names.map(String);
+  function takeSheetNames(names: string[]) {
+    if (!names.length) return;
+    state.sheets = names;
     showSheetCut();
     paintChrome();
     if (session?.opened.parts === 'sheet') void parts.refresh();
   }
 
   /* The page owns the wording; the window decides what a reader sees. */
-  function onRendererEvent(type: unknown, detail: any) {
+  function onPageEvent({ type, detail }: PageEvent) {
     switch (type) {
       case 'ready':
         void onReady(detail);
         break;
       case 'zoomChange':
-        paintZoom(Number(detail?.zoom) || 1);
+        paintZoom(detail.zoom);
         break;
       case 'editModeChange':
-        state.editing = detail?.editing === true;
-        if (detail?.reason) say(REFUSALS[detail.reason] ?? detail.message, 'warn');
+        state.editing = detail.editing;
+        if (detail.reason) say(REFUSALS[detail.reason] ?? detail.message, 'warn');
         paintChrome();
         break;
       case 'editChange':
-        session?.changes.reportEdits(detail?.dirty === true);
-        state.canUndo = detail?.canUndo === true;
-        state.canRedo = detail?.canRedo === true;
+        session?.changes.reportEdits(detail.dirty);
+        state.canUndo = detail.canUndo;
+        state.canRedo = detail.canRedo;
         // An undo can bring back a sheet, or take one.
         if (takesSheets()) ask('editing.sheetNames').then(takeSheetNames, () => {});
         if (session?.opened.parts === 'slide') parts.refreshSoon();
@@ -732,47 +734,47 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         paintChrome();
         break;
       case 'pageChange':
-        state.index = Number(detail?.page) || 0;
+        state.index = detail.page ?? 0;
         parts.showCurrent();
         showSheetCut();
         paintSheetTabs();
         break;
       case 'editRefused':
-        say(REFUSALS[detail?.reason] ?? detail?.message ?? 'That edit was not taken.', 'warn');
+        say(REFUSALS[detail.reason] ?? detail.message, 'warn');
         break;
       case 'annotationRefused':
         say('A PDF keeps at least one of its own pages.', 'warn');
         break;
       case 'presentationChange':
-        paintPresenting(detail?.running === true);
+        paintPresenting(detail.running);
         break;
       case 'textScaleChange':
-        textScale.show(Number(detail) || 1);
+        textScale.show(detail);
         break;
       case 'annotationToolChange':
-        strip.showArmed(typeof detail?.tool === 'string' ? detail.tool : null);
+        strip.showArmed(detail.tool);
         break;
       case 'cellsStale':
-        onStale(Array.isArray(detail?.cells) ? detail.cells.length : 0);
+        onStale(detail.cells.length);
         break;
       case 'selectionChange':
-        strip.showSelection(detail ?? {});
+        strip.showSelection(detail);
         break;
       case 'searchChange':
-        search.paintHits(detail ?? {});
+        search.paintHits(detail);
         break;
       case 'annotationChange':
         // `count` only says whether something is pending. After an erase it
         // can be 0 with an undo left.
-        session?.changes.reportMarks(Number(detail?.count) > 0);
-        state.canUndo = detail?.canUndo === true;
-        state.canRedo = detail?.canRedo === true;
+        session?.changes.reportMarks(detail.count > 0);
+        state.canUndo = detail.canUndo;
+        state.canRedo = detail.canRedo;
         void parts.refresh();
         keptChanges.update();
         paintChrome();
         break;
       case 'error':
-        console.warn(`renderer error ${detail?.code}: ${detail?.message}`);
+        console.warn(`renderer error ${detail.code}: ${detail.message}`);
         break;
     }
   }
@@ -821,13 +823,10 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       current.throwIfAborted();
       await showFirst(src);
       current.throwIfAborted();
-    } catch (e: any) {
+    } catch (e) {
       if (current.aborted) return;
       if (e instanceof OpenError) return failed(e.message, e.detail);
-      return failed(
-        `${src.name} could not be opened`,
-        e?.message ? String(e.message) : 'Something went wrong in the viewer.',
-      );
+      return failed(`${src.name} could not be opened`, errorText(e));
     }
     keptChanges.shown();
     if (kept) {
@@ -893,8 +892,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     try {
       try {
         bytes = inline ? inlineEntry(path) : (await mine.opened.doc.read(path)).bytes;
-      } catch (e: any) {
-        if (session === mine) say(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
+      } catch (e) {
+        if (session === mine) say(`${name} could not be read from ${archive.name}: ${errorText(e)}`);
         return;
       }
       if (save) {
@@ -902,8 +901,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         if (!target) return;
         try {
           await platform.writeFile(target, bytes);
-        } catch (e: any) {
-          say(`${name} could not be saved: ${e?.message ?? e}`);
+        } catch (e) {
+          say(`${name} could not be saved: ${errorText(e)}`);
         }
         return;
       }
@@ -936,7 +935,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (error && session?.source() === up) say(error);
   }
 
-  async function openPath(path: string, position: unknown = null): Promise<void> {
+  async function openPath(path: string, position: ReadingPosition | null = null): Promise<void> {
     const name = platform.baseName(path);
     showResult(false);
     void setBusy(`Reading ${name}…`);
@@ -949,10 +948,10 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       // Before the bytes: a change in between shows as one.
       origin = await platform.fileOrigin(path);
       bytes = await platform.readFile(path);
-    } catch (e: any) {
+    } catch (e) {
       forgetRecent(path);
       if (current.aborted) return;
-      return failed(`${name} could not be read`, String(e?.message ?? e));
+      return failed(`${name} could not be read`, errorText(e));
     }
     if (current.aborted) return;
     await open({ bytes, name, path, origin }, { position });
@@ -1026,8 +1025,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         views[0];
       const html = (await printDoc.render(view.index)).html;
       await platform.startPrint(name, withoutScripts(html));
-    } catch (e: any) {
-      if (session === mine) say(`${name} could not be printed: ${e?.message ?? e}`);
+    } catch (e) {
+      if (session === mine) say(`${name} could not be printed: ${errorText(e)}`);
     } finally {
       void printDoc?.close().catch(() => {});
       paintChrome();
@@ -1074,7 +1073,9 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   }, { signal });
 
   async function moveSheet(step: number) {
-    const to = (await ask('getPage')) + step;
+    const at = await ask('getPage');
+    if (at === null) return;
+    const to = at + step;
     if (to >= 0 && to < state.sheets.length) call('editing.moveSheet', { index: to });
   }
 

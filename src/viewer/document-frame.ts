@@ -10,14 +10,14 @@
   A document can hold anything, so what the bridge says is checked here.
 */
 import bridgeSource from './frame-bridge.js?raw';
-import type { Page } from './page';
+import type { Page, PageEvent } from './page';
 
 /** The time a page has for an answer. */
 const ANSWER_MS = 5000;
 
 export interface FrameEvents {
-  /** A callback of the renderer, `odr.on*`, by its type. */
-  renderer(type: unknown, detail: any): void;
+  /** The page tells something by itself. */
+  told(event: PageEvent): void;
   /** The page handed its changes over, and does not have them any more. */
   taken(log: string): void;
   /** The focus went into the page. */
@@ -35,7 +35,7 @@ export interface FrameEvents {
 }
 
 interface Answer {
-  value?: any;
+  value?: unknown;
   error?: string;
 }
 
@@ -62,7 +62,7 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
 
   /* A page that never answers fails the question, rather than hanging the
      button that waits on it. */
-  function question(message: Record<string, unknown>): Promise<any> {
+  function question<T>(message: Record<string, unknown>): Promise<T> {
     return new Promise((resolve, reject) => {
       const id = nextAsk++;
       const timer = window.setTimeout(() => {
@@ -71,46 +71,46 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
       }, ANSWER_MS);
       asks.set(id, ({ value, error }) => {
         window.clearTimeout(timer);
-        if (error === undefined) resolve(value);
+        if (error === undefined) resolve(value as T);
         else reject(new Error(error));
       });
       post({ ...message, id });
     });
   }
 
-  function answered(detail: Answer & { id: number }) {
-    const settle = asks.get(detail?.id);
-    asks.delete(detail?.id);
-    settle?.(detail);
+  function answered({ id, value, error }: Record<string, unknown>) {
+    const settle = asks.get(id as number);
+    asks.delete(id as number);
+    settle?.({ value, error: error as string | undefined });
   }
 
   const toBridge = (type: string, more: Record<string, unknown> = {}) => ({ odrViewer: true, type, ...more });
 
   function hearRenderer(message: string) {
-    let type: unknown;
-    let detail: any;
+    let said: PageEvent | { type: 'answer'; detail: Record<string, unknown> } | null;
     try {
-      ({ type, detail } = JSON.parse(message));
+      said = JSON.parse(message);
     } catch {
       return;
     }
-    if (type === 'answer') answered(detail);
-    else on.renderer(type, detail);
+    if (!said) return;
+    if (said.type === 'answer') answered(said.detail);
+    else on.told(said);
   }
 
-  function hearBridge(m: any) {
+  function hearBridge(m: Record<string, unknown>) {
     switch (m.type) {
       case 'background':
         // The canvas the renderer painted, for the frame to wear on the
         // overscroll. On the element, so the document stays as it was written.
-        if (m.color && !/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(m.color)) current!.style.background = m.color;
+        if (typeof m.color === 'string' && m.color && !/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(m.color)) current!.style.background = m.color;
         break;
       case 'answer':
         answered(m);
         break;
       case 'taken':
         // Not left to who asked: the question can be over by now.
-        on.taken(m.value);
+        on.taken(m.value as string);
         answered(m);
         break;
       case 'focus':

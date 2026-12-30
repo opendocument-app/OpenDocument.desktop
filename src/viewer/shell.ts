@@ -13,7 +13,6 @@
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { icon } from './icons';
-import type { Moved } from './leaving';
 import { toneOf } from './markup';
 import type { StartScreen, StartScreenHost } from './start-screen';
 import type { Viewer } from './viewer';
@@ -25,9 +24,6 @@ const TAB = 120;
 const OUT = 40;
 
 const APP_NAME = 'OpenDocument Reader';
-
-/* A "path" that hands a document to a new window. No file path starts with it. */
-const MOVED_PREFIX = 'odr-moved:';
 
 interface Doc {
   root: HTMLElement;
@@ -363,14 +359,14 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     remove(doc);
     await told;
     try {
-      await platform.openWindows([MOVED_PREFIX + JSON.stringify(moved)], at);
+      await platform.openWindow({ type: 'moved', document: moved }, at);
     } catch (e) {
       console.warn(e);
       await takeMoved(moved);
     }
   }
 
-  async function takeMoved(moved: Moved) {
+  async function takeMoved(moved: platform.Moved) {
     if (moved.kept) {
       const kept = (await platform.checkpoints()).find((c) => c.id === moved.kept);
       if (kept) await restore(kept);
@@ -480,12 +476,12 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   }
 
   /* The document of that file here, or `away` where another window has it. That
-     window comes to the front, and gets `hand` to open instead of the path. */
-  async function findOpen(path: string, hand?: string) {
+     window comes to the front, and opens `instead` where that is given. */
+  async function findOpen(path: string, instead?: platform.Arrival) {
     await told;
-    const has = await platform.findOpen(path, hand);
-    if (has === '') return 'away';
-    return (has !== null && docs.find((d) => d.path === has)) || null;
+    const found = await platform.findOpen(path, instead);
+    if (found.at === 'elsewhere') return 'away';
+    return (found.at === 'here' && docs.find((d) => d.path === found.path)) || null;
   }
 
   function open(job: Job, name: string, path?: string) {
@@ -504,8 +500,8 @@ export function startShell({ stage, start, mount }: ShellOptions) {
       if (mine) return show(mine);
       // Another window has it, or it is gone.
       if (!(await platform.checkpoints()).some((c) => c.id === kept.id)) return home.refresh();
-      const moved: Moved = { name: kept.name, kept: kept.id };
-      const same = kept.path ? await findOpen(kept.path, MOVED_PREFIX + JSON.stringify(moved)) : null;
+      const moved: platform.Arrival = { type: 'moved', document: { name: kept.name, kept: kept.id } };
+      const same = kept.path ? await findOpen(kept.path, moved) : null;
       if (same === 'away') return;
       const job: Job = (v) => v.restore(kept);
       if (!same) return add(job, kept.name, kept.path, kept.id);
@@ -568,7 +564,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
       isActive: () => doc === active,
       async isOpen(path) {
         await told;
-        const [here, elsewhere] = await platform.openAt(path);
+        const { here, elsewhere } = await platform.whereOpen(path);
         return elsewhere || docs.some((d) => d !== doc && here !== null && d.path === here);
       },
     });
@@ -580,7 +576,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     run(doc, job);
   }
 
-  function openFile(path: string, position: unknown = null) {
+  function openFile(path: string, position: platform.Moved['position'] = null) {
     return open((v) => v.openPath(path, position), platform.baseName(path), path);
   }
 
@@ -589,10 +585,11 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     return open((v) => v.openBlank(name), name);
   }
 
-  async function openPaths(paths: string[]) {
-    for (const path of paths) {
-      if (path.startsWith(MOVED_PREFIX)) await takeMoved(JSON.parse(path.slice(MOVED_PREFIX.length)));
-      else await openFile(path);
+  /* Opens what came to this window, one after the other. */
+  async function receive(arrivals: platform.Arrival[]) {
+    for (const arrival of arrivals) {
+      if (arrival.type === 'moved') await takeMoved(arrival.document);
+      else await openFile(arrival.path);
     }
   }
 
@@ -602,7 +599,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     if (id.startsWith('new-') && id !== 'new-window') return void openBlank(`Untitled.${id.slice(4)}`);
     switch (id) {
       case 'new-window':
-        return void platform.openWindows([]);
+        return void platform.openWindow();
       case 'open':
         return void home.pick();
       case 'close-document':
@@ -638,7 +635,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   void platform.onDragDrop({
     enter: () => home.highlight(true),
     leave: () => home.highlight(false),
-    drop: (paths) => void openPaths(paths),
+    drop: (paths) => void receive(paths.map((path) => ({ type: 'file', path }))),
   });
 
   let closing = false;
@@ -677,5 +674,5 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   }).observe(bar);
   paint();
 
-  return { openPaths, menu };
+  return { receive, menu };
 }

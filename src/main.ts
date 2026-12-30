@@ -23,5 +23,5 @@ if (smoke) {
   const { runSmoke } = await import('./smoke');
   await runSmoke(shell, smoke);
 } else {
-  await platform.onOpenPaths((paths) => void shell.openPaths(paths));
+  await platform.onArrivals((arrivals) => void shell.receive(arrivals));
 }

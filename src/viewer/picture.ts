@@ -2,6 +2,8 @@
   A picture that goes into a document, as `odr.editing.insertImage` takes it.
 */
 
+import type { InsertImageRequest } from './page';
+
 /* A picture the engine takes: PNG, JPEG or GIF, of at most 10 MiB. Anything
    else the web view can show goes in as a PNG. */
 const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif'];
@@ -38,7 +40,7 @@ async function isTurned(file: File) {
 
 /* A picked picture as `odr.editing.insertImage` takes it: base64, and a size
    on the page, its own at 96 dpi unless that is too large. */
-export async function pictureOf(file: File) {
+export async function pictureOf(file: File): Promise<InsertImageRequest> {
   const turned = await isTurned(file);
   const bitmap = await createImageBitmap(file);
   const { width, height } = bitmap;
@@ -79,7 +81,7 @@ export async function pictureOf(file: File) {
   const length = (pixels: number) => `${Math.max(0.01, cm(pixels) * fit).toFixed(2)}cm`;
   return {
     data: url.slice(url.indexOf(',') + 1),
-    type: blob.type,
+    type: blob.type as InsertImageRequest['type'],
     width: length(width),
     height: length(height),
   };

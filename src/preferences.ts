@@ -16,8 +16,9 @@ interface Format<T> {
   write(value: T): string;
 }
 
-/** A preference kept as JSON. `valid` says whether what was read is one. */
-export function preference<T>(key: string, fallback: T, valid: (value: any) => boolean): Preference<T> {
+/** A preference kept as JSON. `valid` says whether what was read is one: it can
+    be anything, so `valid` checks more than its type says. */
+export function preference<T>(key: string, fallback: T, valid: (value: T) => boolean): Preference<T> {
   return keep(key, fallback, {
     parse(text) {
       const value = JSON.parse(text);

@@ -3,18 +3,12 @@
   moves to another window with them. It takes no input from then on, so nothing
   that is typed gets lost.
 */
+import { errorText } from '../errors';
+import type { Moved } from '../platform';
 import type { Say } from './alert';
 import type { DocumentFrame } from './document-frame';
 import type { Rights } from './open-document';
 import { sameOrigin, type Session } from './session';
-
-/** A document on its way to another window: a checkpoint, a file, or a blank one. */
-export interface Moved {
-  name: string;
-  kept?: string;
-  path?: string;
-  position?: unknown;
-}
 
 export interface LeavingHost {
   files: Pick<typeof import('../platform'), 'askToSave' | 'fileOrigin'>;
@@ -98,10 +92,10 @@ export function createLeaving(root: HTMLElement, host: LeavingHost) {
     moving = root.inert = true;
     try {
       return await host.alone(() => pack(mine));
-    } catch (e: any) {
+    } catch (e) {
       moving = root.inert = false;
       if (focused) frame.focus();
-      say(`${mine.source().name} could not move to another window. ${e?.message ?? e}`);
+      say(`${mine.source().name} could not move to another window. ${errorText(e)}`);
       return null;
     }
   }

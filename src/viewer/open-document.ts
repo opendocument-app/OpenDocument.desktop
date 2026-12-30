@@ -2,6 +2,7 @@
   Opens a file in the engine: finds its type, asks for its password, and says
   what may be done with it. What shows on the screen is the viewer's part.
 */
+import { errorName, errorText } from '../errors';
 import type { Backend, OpenDocument, OpenOptions } from '../core/backend';
 import type { PartKind } from './parts';
 
@@ -76,8 +77,8 @@ export class OpenError extends Error {
 }
 
 /** The error of the engine about the file `name`, in words for the user. */
-export function openErrorOf(e: any, name: string) {
-  switch (e?.name) {
+export function openErrorOf(e: unknown, name: string) {
+  switch (errorName(e)) {
     case 'UnsupportedFileType':
     case 'UnknownFileType':
       return new OpenError(`${name} is not a format we can open`, 'Try an ODT, DOCX, XLSX, PPTX or PDF file.');
@@ -87,7 +88,7 @@ export function openErrorOf(e: any, name: string) {
     case 'NoDocumentFile':
       return new OpenError(`${name} could not be read`, 'The file looks empty or truncated.');
     default:
-      return new OpenError(`${name} could not be opened`, e?.message ? String(e.message) : 'Unknown error.');
+      return new OpenError(`${name} could not be opened`, errorText(e));
   }
 }
 
@@ -172,9 +173,9 @@ export async function openDocument(
   void host.busy('Starting the engine…');
   try {
     await engine.load();
-  } catch (e: any) {
-    const detail = [e?.name, e?.message].filter(Boolean).join(': ');
-    throw new OpenError('The engine could not start', detail || 'Unknown error.');
+  } catch (e) {
+    const detail = [errorName(e), errorText(e)].filter(Boolean).join(': ');
+    throw new OpenError('The engine could not start', detail);
   }
   signal.throwIfAborted();
   await busy(`Opening ${name}…`);
@@ -252,8 +253,8 @@ async function unlock(doc: OpenDocument, { name, password }: OpenRequest, { busy
     try {
       await doc.decrypt(answer);
       return answer;
-    } catch (e: any) {
-      if (e?.name !== 'WrongPassword') throw openErrorOf(e, name);
+    } catch (e) {
+      if (errorName(e) !== 'WrongPassword') throw openErrorOf(e, name);
     }
   }
 }

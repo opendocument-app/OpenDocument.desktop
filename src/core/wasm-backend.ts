@@ -10,11 +10,16 @@ import {
   type HtmlConfig,
   type OpenDocument,
   type OpenOptions,
+  type PdfPermissions,
+  type Recalculation,
+  type Rendered,
+  type View,
 } from './backend';
+import type { DocumentCall, EngineRequest } from './wasm-worker';
 
 export class WasmBackend implements Backend {
   private worker: Worker | null = null;
-  private calls = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private calls = new Map<number, { resolve: (result: never) => void; reject: (e: Error) => void }>();
   private nextCall = 1;
   private loading: Promise<void> | null = null;
   private info: { version: string; enums: EnumTables; fileTypes: FileTypeInfo[] } | null = null;
@@ -26,7 +31,7 @@ export class WasmBackend implements Backend {
       const call = this.calls.get(id);
       this.calls.delete(id);
       if (!call) return;
-      if (ok) call.resolve(result);
+      if (ok) call.resolve(result as never);
       else call.reject(new EngineError(error.name, error.message, error.code));
     };
     worker.onerror = (event) => {
@@ -38,7 +43,7 @@ export class WasmBackend implements Backend {
     return worker;
   }
 
-  call<T>(message: Record<string, unknown>, transfer: Transferable[] = []): Promise<T> {
+  call<T>(message: EngineRequest, transfer: Transferable[] = []): Promise<T> {
     this.worker ??= this.start();
     const id = this.nextCall++;
     return new Promise<T>((resolve, reject) => {
@@ -48,7 +53,7 @@ export class WasmBackend implements Backend {
   }
 
   /** A call about a document. It went with its worker, so it starts no other. */
-  callOpen<T>(worker: Worker | null, message: Record<string, unknown>): Promise<T> {
+  callOpen<T>(worker: Worker | null, message: EngineRequest): Promise<T> {
     if (worker === this.worker) return this.call<T>(message);
     return Promise.reject(new EngineError('Closed', 'The engine was stopped.'));
   }
@@ -122,7 +127,7 @@ class WasmDocument implements OpenDocument {
     public fileType: number,
   ) {}
 
-  private call<T>(method: string, ...args: unknown[]) {
+  private call<T>(method: DocumentCall, ...args: unknown[]) {
     return this.backend.callOpen<T>(this.worker, { op: 'call', handle: this.handle, method, args });
   }
 
@@ -145,13 +150,13 @@ class WasmDocument implements OpenDocument {
     return this.call<boolean>('isAnnotatable');
   }
   permissions() {
-    return this.call<any>('permissions');
+    return this.call<PdfPermissions | null>('permissions');
   }
   listViews() {
-    return this.call<any[]>('listViews');
+    return this.call<View[]>('listViews');
   }
   render(index: number) {
-    return this.call<any>('render', index);
+    return this.call<Rendered>('render', index);
   }
   read(path: string) {
     return this.call<Content>('read', path);
@@ -160,7 +165,7 @@ class WasmDocument implements OpenDocument {
     return this.call<void>('edit', operations);
   }
   recalculate() {
-    return this.call<any>('recalculate');
+    return this.call<Recalculation>('recalculate');
   }
   save(password?: string) {
     return password === undefined ? this.call<Uint8Array>('save') : this.call<Uint8Array>('save', password);

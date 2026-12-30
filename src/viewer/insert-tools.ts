@@ -6,17 +6,18 @@ import { createCommentForm } from './comment-form';
 import { controlsOf, keepFocus } from './controls';
 import type { DocumentFrame } from './document-frame';
 import { NO_OFFERS, type EditOffers } from './edit-offers';
+import type { DrawingTool, EditGesture } from './page';
 import { pictureOf } from './picture';
+
+type Insert = 'picture' | 'table' | 'comment';
 
 /* The call of `odr.editing` that each one needs. A text takes all three, a
    slide only the picture. */
-const INSERTS: Record<string, string> = {
+const INSERTS: Record<Insert, EditGesture> = {
   picture: 'insertImage',
   table: 'insertTable',
   comment: 'insertComment',
 };
-
-type DrawTool = 'pen' | 'eraser';
 
 export interface InsertHost {
   frame: DocumentFrame;
@@ -39,24 +40,24 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
 
   let offers = NO_OFFERS;
   /** The pen or the eraser, armed until it is pressed again. */
-  let drawing: DrawTool | null = null;
+  let drawing: DrawingTool | null = null;
 
   const comment = createCommentForm(root, {
     async insert(content) {
       const stays = frame.watch();
       const done = await frame.ask('editing.insertComment', content).catch(() => false);
-      return done === true && stays();
+      return done && stays();
     },
     focusPage: frame.focus,
   });
 
-  function show(tool: DrawTool | null) {
+  function show(tool: DrawingTool | null) {
     drawing = tool;
     for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === drawing));
   }
 
   /* The page does not say which tool is armed, so it is asked after each press. */
-  async function arm(tool: DrawTool | null) {
+  async function arm(tool: DrawingTool | null) {
     if (tool === 'pen') frame.call('editing.setPen', host.pen());
     frame.call('editing.setTool', tool);
     show(await frame.ask('editing.getTool').catch(() => null));
@@ -66,7 +67,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
   /* Runs `insert` if the text has a caret to put something at. If not, the pen
      goes down, as it takes the caret away, and a message asks for one. A slide
      and a drawing take a picture without a caret. */
-  async function atTheCaret(what: string, insert: () => void) {
+  async function atTheCaret(what: Insert, insert: () => void) {
     const free = offers.calls.includes('insertSlide') || (offers.drawing && what === 'picture');
     if (!free && !(await frame.hasCaret())) {
       if (drawing) await arm(null);
@@ -92,7 +93,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
     }
   }
 
-  const insert: Record<string, () => void> = {
+  const insert: Record<Insert, () => void> = {
     picture: () => imageInput.click(),
     table: () => frame.call('editing.insertTable', { rows: 3, columns: 3 }),
     comment: comment.open,
@@ -100,7 +101,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
 
   keepFocus(...insertBtns, ...drawBtns);
   for (const b of insertBtns) {
-    const what = b.dataset.viewerInsert ?? '';
+    const what = b.dataset.viewerInsert as Insert;
     b.addEventListener('click', () => {
       if (what === 'comment' && comment.isOpen()) comment.close();
       else frame.inTurn(() => atTheCaret(what, insert[what]));
@@ -112,7 +113,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
     if (file) void insertPicture(file);
   });
   for (const b of drawBtns) {
-    const tool = b.dataset.viewerDraw as DrawTool;
+    const tool = b.dataset.viewerDraw as DrawingTool;
     b.addEventListener('click', () => frame.inTurn(() => arm(drawing === tool ? null : tool)));
   }
 
@@ -120,7 +121,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
     offer(next: EditOffers) {
       offers = next;
       const { calls, sheet } = offers;
-      for (const b of insertBtns) b.hidden = !calls.includes(INSERTS[b.dataset.viewerInsert ?? '']);
+      for (const b of insertBtns) b.hidden = !calls.includes(INSERTS[b.dataset.viewerInsert as Insert]);
       insertGroup.hidden = insertBtns.every((b) => b.hidden);
       drawGroup.hidden = !calls.includes('setTool');
       drawGroup.dataset.viewerIn = sheet ? 'draw' : 'insert';

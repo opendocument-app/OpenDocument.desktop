@@ -2,6 +2,7 @@
   Everything that the viewer needs from the operating system, over Tauri.
   The viewer does not import Tauri itself.
 */
+import type { ReadingPosition } from '@opendocument/odr-core/page';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -30,7 +31,7 @@ export interface Checkpoint {
   path: string | null;
   /** The original as it was opened. */
   origin: Origin | null;
-  position: unknown;
+  position: ReadingPosition | null;
   time: number;
 }
 
@@ -195,16 +196,27 @@ function hear<T>(event: string, handler: (payload: T) => void) {
   return listen<T>(event, ({ payload }) => handler(payload), { target: getCurrentWindow().label });
 }
 
-/** The files that the operating system gave this window, now and later. */
-export async function onOpenPaths(handler: (paths: string[]) => void) {
-  await hear('open-paths', handler);
-  const launch = await invoke<string[]>('take_launch');
-  if (launch.length) handler(launch);
+/** A document on its way to another window: a checkpoint, a file, or a blank one. */
+export interface Moved {
+  name: string;
+  kept?: string;
+  path?: string;
+  position?: ReadingPosition | null;
 }
 
-/** One new window for each path, or an empty one. `at` is a place on the screen. */
-export function openWindows(paths: string[], at?: [number, number]) {
-  return invoke('open_window', { paths, at: at ?? null });
+/** What comes to a window to open: a file, or a document of another window. */
+export type Arrival = { type: 'file'; path: string } | { type: 'moved'; document: Moved };
+
+/** What the operating system and the other windows give this one, now and later. */
+export async function onArrivals(handler: (arrivals: Arrival[]) => void) {
+  await hear('arrivals', handler);
+  const waiting = await invoke<Arrival[]>('take_arrivals');
+  if (waiting.length) handler(waiting);
+}
+
+/** A new window with a document, or an empty one. `at` is a place on the screen. */
+export function openWindow(arrival?: Arrival, at?: [number, number]) {
+  return invoke<void>('open_window', { arrival: arrival ?? null, at: at ?? null });
 }
 
 /** Tells which files this window has open. */
@@ -212,16 +224,19 @@ export function tellOpen(paths: string[]) {
   return invoke<void>('tell_open', { paths });
 }
 
-/** The path under which this window has the file open, or null. Where another
-    window has it, that window comes to the front with `hand` to open, or the
-    path, and the answer is empty. */
-export function findOpen(path: string, hand?: string) {
-  return invoke<string | null>('find_open', { path, hand: hand ?? null });
+/** Where a file is open. `here` has the path under which this window has it. */
+export type Found = { at: 'here'; path: string } | { at: 'elsewhere' } | { at: 'nowhere' };
+
+/** Finds the window that has the file open. Another window comes to the front
+    with it, and opens `instead` where that is given. */
+export function findOpen(path: string, instead?: Arrival) {
+  return invoke<Found>('find_open', { path, instead: instead ?? null });
 }
 
-/** Where a file is open: its path in this window, and whether another has it. */
-export function openAt(path: string) {
-  return invoke<[string | null, boolean]>('open_at', { path });
+/** Where a file is open: its path in this window, and whether another has it.
+    It can be both. */
+export function whereOpen(path: string) {
+  return invoke<{ here: string | null; elsewhere: boolean }>('where_open', { path });
 }
 
 export function onMenu(handler: (id: string) => void) {

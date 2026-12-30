@@ -10,9 +10,10 @@
 import type { OpenDocument, OpenOptions, View } from '../core/backend';
 import { controlsOf, keepFocus } from './controls';
 import { createOverview, PICTURE_WIDTH, type Change, type Part } from './overview';
-import type { Page } from './page';
+import type { Answer, Page } from './page';
 
 export type PartKind = 'page' | 'slide' | 'sheet';
+type PdfPage = Answer<'annotation.getPages'>[number];
 
 /** The time the typing pauses before the pictures are made again. */
 const QUIET_MS = 400;
@@ -215,24 +216,25 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   }
 
   async function listSlides(): Promise<Part[]> {
-    const count: number = pictures?.views.length || (await page.ask('getPageCount').catch(() => 0));
+    const count = pictures?.views.length || (await page.ask('getPageCount').catch(() => 0));
     return Array.from({ length: count }, (_, i) => ({ key: `${i}`, picture: i, ...sizeOf(i, 2), turn: 0, own: true }));
   }
 
   async function listPages(): Promise<Part[]> {
-    const pages: { page?: number; rotate?: number }[] = host.document().markable
+    const pages: PdfPage[] = host.document().markable
       ? await page.ask('annotation.getPages').catch(() => [])
-      : (pictures?.views ?? []).map((_, i) => ({ page: i }));
+      : (pictures?.views ?? []).map((_, i) => ({ page: i, rotate: 0 }));
     let blanks = 0;
     let size = sizeOf(0, 4);
-    return pages.map(({ page: index, rotate }) => {
+    return pages.map((shown) => {
+      const index = 'page' in shown ? shown.page : undefined;
       // A blank page has the size of the one before it.
       if (index !== undefined) size = sizeOf(index, 4);
       return {
         key: index === undefined ? `blank${blanks++}` : `${index}`,
         picture: index ?? null,
         ...size,
-        turn: rotate ?? 0,
+        turn: shown.rotate,
         own: index !== undefined,
       };
     });
