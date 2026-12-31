@@ -1,0 +1,1 @@
+- Two fingers in the overview drag one part, not two

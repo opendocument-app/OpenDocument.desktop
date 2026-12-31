@@ -1,12 +1,12 @@
 /*
-  The overview: a drag moves a sheet. In a narrow window, as a wide one has tabs
+  The overview: a drag moves a sheet, one at a time. In a narrow window, as a wide one has tabs
   for the sheets.
 */
 import { beforeEach, expect, test } from 'vitest';
 
 import { useApp } from './app.mjs';
 
-const app = useApp({ viewport: { width: 600, height: 800 } });
+const app = useApp({ viewport: { width: 600, height: 800 }, hasTouch: true });
 const { pane, menu } = app;
 const cards = () => pane('[data-viewer-overview-list] > li');
 const names = () => cards().allTextContents();
@@ -44,4 +44,21 @@ test('Escape lets go of it', async () => {
   await app.page.mouse.up();
   expect(await pane('[data-viewer-overview-list] > span').count()).toBe(0);
   expect(await names()).toEqual(before);
+}, 60_000);
+
+test('two fingers drag one sheet', async () => {
+  const touch = await app.page.context().newCDPSession(app.page);
+  const fingers = [];
+  for (const id of [0, 1]) {
+    const { x, y, height } = await cards().nth(id).boundingBox();
+    fingers.push({ id, x: x + 20, y: y + height / 2 });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers });
+  }
+  const lines = pane('[data-viewer-overview-list] > span');
+  await lines.first().waitFor();
+  // Longer than the press that picks one up.
+  await app.page.waitForTimeout(600);
+  expect(await lines.count()).toBe(1);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => lines.count()).toBe(0);
 }, 60_000);

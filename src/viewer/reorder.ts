@@ -22,11 +22,14 @@ export interface ReorderHost {
 export function createReorder(list: HTMLElement, host: ReorderHost) {
   let drag: { from: number; gap: number; line: HTMLElement } | null = null;
   let dropped = false;
+  /** Lets go of the press before, which is no drag yet. */
+  let letGo = () => {};
 
   /** A press on the button of `item`, which can become a drag. */
   function press(item: HTMLElement, down: PointerEvent) {
     dropped = false;
     if (drag || down.button !== 0) return;
+    letGo();
     const { clientX: x, clientY: y, pointerId } = down;
     const touch = down.pointerType === 'touch';
     let at = { x, y };
@@ -88,6 +91,7 @@ export function createReorder(list: HTMLElement, host: ReorderHost) {
       drag = null;
       item.classList.remove('opacity-50');
     };
+    letGo = stop;
     const { signal } = listening;
     window.addEventListener('pointermove', move, { signal });
     window.addEventListener('pointerup', up, { signal });
