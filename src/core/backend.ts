@@ -11,7 +11,6 @@ import type {
   FileTypeInfo,
   HtmlConfig,
   OpenOptions,
-  PdfPermissions,
   Recalculation,
   Rendered,
   View,
@@ -23,7 +22,6 @@ export type {
   FileTypeInfo,
   HtmlConfig,
   OpenOptions,
-  PdfPermissions,
   Recalculation,
   Rendered,
   View,
@@ -71,7 +69,6 @@ export interface OpenDocument {
   isEditable(): Promise<boolean>;
   isSavable(encrypted: boolean): Promise<boolean>;
   isAnnotatable(): Promise<boolean>;
-  permissions(): Promise<PdfPermissions | null>;
   listViews(): Promise<View[]>;
   render(index: number): Promise<Rendered>;
   /** A file inside the document by its path, such as an entry of an archive.

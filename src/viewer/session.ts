@@ -75,8 +75,8 @@ export function createSession(
     },
 
     /** The whole of it. In a workbook, the parts name the tabs. */
-    async render(): Promise<Rendered> {
-      const { whole, parts } = await viewsOf(doc);
+    async render(engine: Backend): Promise<Rendered> {
+      const { whole, parts } = await viewsOf(engine, doc);
       const { html } = await doc.render(whole.index);
       return {
         html,

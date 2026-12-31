@@ -21,16 +21,14 @@ export const SHEET_CAPS = {
 /** What may be done with a document. */
 export interface Rights {
   edit: boolean;
-  /** A pdf takes marks. */
+  /** A pdf takes marks, and its pages can be moved, turned, added and removed.
+      One with an encryption takes neither. */
   mark: boolean;
-  /** The pages of a pdf can be moved, turned, added and removed. Its
-      permissions can refuse that and still take marks. */
-  arrange: boolean;
   /** It has a slide show. */
   present: boolean;
 }
 
-export const NO_RIGHTS: Rights = { edit: false, mark: false, arrange: false, present: false };
+export const NO_RIGHTS: Rights = { edit: false, mark: false, present: false };
 
 export interface OpenedDocument {
   doc: OpenDocument;
@@ -264,15 +262,6 @@ async function rightsOf(doc: OpenDocument, info: TypeInfo | undefined, encrypted
     }
   };
   const edit = isEditable(info) && (await holds(async () => (await doc.isEditable()) && (await doc.isSavable(encrypted))));
-  const mark =
-    Boolean(info?.capabilities?.annotate) &&
-    (await holds(async () => (await doc.isAnnotatable()) && (await doc.permissions())?.modifyAnnotations !== false));
-  // Either permission lets a reader rearrange the pages.
-  const arrange =
-    mark &&
-    (await holds(async () => {
-      const allowed = await doc.permissions();
-      return !allowed || allowed.assemble || allowed.modifyContents;
-    }));
-  return { edit, mark, arrange };
+  const mark = Boolean(info?.capabilities?.annotate) && (await holds(() => doc.isAnnotatable()));
+  return { edit, mark };
 }
