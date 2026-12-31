@@ -5,6 +5,7 @@
 */
 import type { Backend } from '../core/backend';
 import { SHEET_CAPS } from './open-document';
+import { viewsOf } from './views';
 
 export interface PrintRequest {
   name: string;
@@ -26,10 +27,8 @@ export async function printMarkup(engine: Backend, bytes: Uint8Array, { name, pa
   });
   try {
     if (password !== null && (await doc.isPasswordEncrypted())) await doc.decrypt(password);
-    const views = await doc.listViews();
-    // The view of the whole document is called that.
-    const whole = views.find((v) => v.name === 'document') ?? views[0];
-    const view = views.find((v) => v.name === sheet && v.name !== 'document') ?? whole;
+    const { whole, parts } = await viewsOf(doc);
+    const view = parts.find((v) => v.name === sheet) ?? whole;
     return withoutScripts((await doc.render(view.index)).html);
   } finally {
     void doc.close().catch(() => {});
