@@ -21,6 +21,8 @@ const front = () => document.querySelector<HTMLElement>('[data-active]')!;
 const find = <T extends HTMLElement = HTMLElement>(name: string) => front().querySelector<T>(`[data-viewer-${name}]`);
 const text = (name: string) => find(name)?.textContent?.trim() ?? '';
 const shows = (name: string) => find(name)?.closest('[hidden]') === null;
+/** What the window says to the reader now. */
+const messages = () => ['status', 'hint', 'alert'].filter(shows).map(text);
 /** The page lists the entries of an archive. */
 const isArchive = () => front().querySelector('iframe')!.srcdoc.includes('odr-files-name');
 /** The start screen is a pane too. */
@@ -31,7 +33,7 @@ async function waitFor(what: string, test: () => boolean | Promise<boolean>) {
   while (!(await test())) {
     // A document that does not open goes, and the start screen says why.
     if (!documents() || Date.now() > end) {
-      throw new Error([`${what} did not happen`, text('status'), text('hint'), text('alert')].filter(Boolean).join(' | '));
+      throw new Error([`${what} did not happen`, ...messages()].filter(Boolean).join(' | '));
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
