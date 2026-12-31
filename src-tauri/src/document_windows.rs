@@ -122,7 +122,7 @@ pub fn open_window(
     arrival: Option<Arrival>,
     at: Option<(f64, f64)>,
 ) -> Result<(), String> {
-    new_document_window(&app, arrival.into_iter().collect(), at).map(|_| ())
+    new_document_window(&app, arrival.into_iter().collect(), at)
 }
 
 /// Tells which files the calling window has open.
@@ -199,7 +199,7 @@ pub fn new_document_window(
     app: &AppHandle,
     arrivals: Vec<Arrival>,
     at: Option<(f64, f64)>,
-) -> Result<WebviewWindow, String> {
+) -> Result<(), String> {
     let windows = app.state::<DocumentWindows>();
     let label = format!("doc-{}", windows.made.fetch_add(1, Ordering::Relaxed) + 1);
     if !arrivals.is_empty() {
@@ -213,7 +213,7 @@ pub fn build_document_window(
     app: &AppHandle,
     label: String,
     at: Option<(f64, f64)>,
-) -> tauri::Result<WebviewWindow> {
+) -> tauri::Result<()> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label;
     let mut builder = WebviewWindowBuilder::from_config(app, &config)?
@@ -227,7 +227,7 @@ pub fn build_document_window(
     }
     let window = builder.build()?;
     title_bar::attach(&window);
-    Ok(window)
+    Ok(())
 }
 
 /// Brings a window to the front, also one that is minimized.

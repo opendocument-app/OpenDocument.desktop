@@ -2,13 +2,14 @@
 //!
 //! The commands are async, because a slow disk must not hold up the windows.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::UNIX_EPOCH;
 
-use percent_encoding::percent_decode_str;
+use percent_encoding::percent_decode;
 use tauri::ipc::{InvokeBody, Request, Response};
 
 /// The bytes of a file, as an `ArrayBuffer` on the frontend.
@@ -22,19 +23,27 @@ pub fn read_file(path: String) -> Result<Response, String> {
 /// Writes the raw body of the request to the path in the `x-path` header.
 #[tauri::command(async)]
 pub fn write_file(request: Request<'_>) -> Result<(), String> {
+    let (path, bytes) = header_and_body(&request, "x-path")?;
+    write_atomically(Path::new(path.as_ref()), bytes).map_err(|e| e.to_string())
+}
+
+/// What a command takes that gets a document: the bytes as they are, and a text
+/// beside them in a header, percent-encoded.
+pub fn header_and_body<'a>(
+    request: &'a Request<'_>,
+    name: &str,
+) -> Result<(Cow<'a, str>, &'a [u8]), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("the body must be raw bytes".into());
     };
     let header = request
         .headers()
-        .get("x-path")
-        .ok_or("no x-path header")?
-        .to_str()
-        .map_err(|e| e.to_string())?;
-    let path = percent_decode_str(header)
+        .get(name)
+        .ok_or_else(|| format!("no {name} header"))?;
+    let text = percent_decode(header.as_bytes())
         .decode_utf8()
         .map_err(|e| e.to_string())?;
-    write_atomically(Path::new(path.as_ref()), bytes).map_err(|e| e.to_string())
+    Ok((text, bytes))
 }
 
 /// The size and the modification time of a file, to tell if it changed.
