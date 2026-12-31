@@ -18,6 +18,8 @@ src/core/backend.ts        the Backend interface: the only way to the core
 src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worker
 src/viewer/shell.ts        one window: its documents, their tabs, side by side, the menu
 src/viewer/viewer.ts       the pane of a document: its controls and messages, and what they do
+src/viewer/start-screen.ts the pane without a document: new ones, recent files, checkpoints
+src/viewer/opening-panel.ts what goes on while a document opens, and the question for its password
 src/viewer/open-document.ts opens a file in the engine: its type, its password, what may be done with it
 src/viewer/session.ts      one open document: the engine's, its file, its changes
 src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's buttons, the menu button
@@ -68,9 +70,9 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   with an opaque origin, so it cannot reach Tauri.
 - **A part of the viewer owns its controls and its state.** `viewer.ts` makes
   each with `create*`, gives it a `Page` or a small host, and calls only what it
-  returns. No part knows another, and none but `viewer.ts` uses Tauri: what a
-  part needs of it comes with its host. The edit strip does the same for its
-  tools.
+  returns. No part knows another, and only the two panes, `viewer.ts` and
+  `start-screen.ts`, use Tauri: what a part needs of it comes with its host. The
+  edit strip does the same for its tools.
 - **One viewer per document, several in a window.** Each has a pane of the grid
   with its own bar, frame and state, and the start screen is a pane too. A pane
   never moves in the page, because a frame that moves loads again. Each
