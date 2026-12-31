@@ -27,7 +27,7 @@ export async function printMarkup(engine: Backend, bytes: Uint8Array, { name, pa
   });
   try {
     if (password !== null && (await doc.isPasswordEncrypted())) await doc.decrypt(password);
-    const { whole, parts } = await viewsOf(doc);
+    const { whole, parts } = await viewsOf(engine, doc);
     const view = parts.find((v) => v.name === sheet) ?? whole;
     return withoutScripts((await doc.render(view.index)).html);
   } finally {

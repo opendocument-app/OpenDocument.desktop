@@ -10,7 +10,6 @@ import {
   type HtmlConfig,
   type OpenDocument,
   type OpenOptions,
-  type PdfPermissions,
   type Recalculation,
   type Rendered,
   type View,
@@ -148,9 +147,6 @@ class WasmDocument implements OpenDocument {
   }
   isAnnotatable() {
     return this.call<boolean>('isAnnotatable');
-  }
-  permissions() {
-    return this.call<PdfPermissions | null>('permissions');
   }
   listViews() {
     return this.call<View[]>('listViews');

@@ -7,7 +7,7 @@
   second decode of the file, so the frame of the document has nothing to do
   with them.
 */
-import type { OpenDocument, OpenOptions, View } from '../core/backend';
+import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
 import { controlsOf, keepFocus } from './controls';
 import { createOverview, PICTURE_WIDTH, type Change, type Part } from './overview';
 import type { Answer, Page } from './page';
@@ -56,8 +56,6 @@ export interface PartsDocument {
   editing: boolean;
   /** Its parts can be added, moved and deleted now. */
   changeable: boolean;
-  /** Its pages could be, in edit mode. */
-  arrangeable: boolean;
   /** The page takes marks, and knows of pages that were moved. */
   markable: boolean;
   sheetNames: string[];
@@ -66,6 +64,7 @@ export interface PartsDocument {
 }
 
 export interface PartsHost {
+  engine: Backend;
   document(): PartsDocument;
   page: Page;
   /** Decodes the file once more, with the changes so far where `edited`. Null
@@ -160,7 +159,7 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     const doc = await host.decode(PICTURE_OPTIONS, edited);
     if (!doc) return;
     try {
-      const { parts: views } = await viewsOf(doc);
+      const { parts: views } = await viewsOf(host.engine, doc);
       if (mine !== paints) return doc.close();
       dropPictures();
       pictures = { doc, views };
@@ -303,8 +302,8 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     },
     /** The buttons that open it, and what it offers. */
     paint() {
-      const { partKind, editing, changeable, arrangeable, sheetNames } = host.document();
-      const inStrip = editing && (partKind === 'slide' || (partKind === 'page' && arrangeable));
+      const { partKind, editing, changeable, markable, sheetNames } = host.document();
+      const inStrip = editing && (partKind === 'slide' || (partKind === 'page' && markable));
       strip.hidden = !inStrip;
       line.style.display = inStrip ? '' : 'none';
       for (const b of openBtns) {

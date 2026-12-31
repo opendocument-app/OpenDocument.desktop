@@ -21,7 +21,6 @@ const DOCUMENT_CALLS = [
   'isEditable',
   'isSavable',
   'isAnnotatable',
-  'permissions',
   'listViews',
   'render',
   'read',

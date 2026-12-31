@@ -38,24 +38,6 @@
   }
 
   /*
-    A `srcdoc` document resolves urls against the page that holds it, so a
-    pdf's `#p2` points at the page's own url, and a click would navigate the
-    frame onto the homepage. This script scrolls a fragment in the frame. The
-    renderer removes the `href` of a relative link, and it gives an external
-    link `target="_blank"`, which the sandbox keeps inert because it has no
-    `allow-popups`.
-  */
-  var anchors = document.querySelectorAll('a[href^="#"]');
-  for (var i = 0; i < anchors.length; ++i) {
-    var a = /** @type {HTMLAnchorElement} */ (anchors[i]);
-    if (a.closest(ENTRIES)) continue;
-    var href = a.getAttribute('href') || '';
-    a.removeAttribute('href');
-    a.style.cursor = 'pointer';
-    a.addEventListener('click', onFragment(href.slice(1)));
-  }
-
-  /*
     The sandbox has no `allow-popups`, so an external link does nothing by
     itself. The app opens it in the browser of the system. The app checks the
     scheme again.
@@ -79,15 +61,6 @@
     event.preventDefault();
     post({ type: 'link', href: url });
   });
-
-  /** @param {string} id */
-  function onFragment(id) {
-    return function (/** @type {Event} */ event) {
-      event.preventDefault();
-      var target = document.getElementById(id);
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
-  }
 
   /* The focus goes to the entry the viewer came back from. */
   /** @param {string} path */

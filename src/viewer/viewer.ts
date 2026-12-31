@@ -228,11 +228,11 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   });
 
   const parts = createParts(root, signal, {
+    engine: backend,
     document: () => ({
       partKind: session?.opened.partKind ?? null,
       editing: state.editing,
       changeable: canChangeParts(),
-      arrangeable: state.rights.arrange,
       markable: state.rights.mark,
       sheetNames: state.sheets,
       current: state.index,
@@ -389,8 +389,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     penBtn.hidden = !canChange();
     penEdit.hidden = rights.mark;
     penMark.hidden = !rights.mark;
-    const mark = rights.arrange ? 'Mark up this PDF, or change its pages' : 'Mark up this PDF';
-    const label = editing ? 'Done' : rights.mark ? mark : 'Edit this document';
+    const label = editing ? 'Done' : rights.mark ? 'Mark up this PDF, or change its pages' : 'Edit this document';
     // what to do with the page, where the strip has no room to say it
     penBtn.title = editing ? `${label}. ${editHint(offers)}` : label;
     penBtn.setAttribute('aria-label', label);
@@ -502,7 +501,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   async function render(ready?: () => Promise<boolean>) {
     const mine = session;
     if (!mine) return;
-    const { html, sheets, cuts } = await mine.render();
+    const { html, sheets, cuts } = await mine.render(backend);
     if (session !== mine || (ready && !(await ready()))) return;
     state.resume.editing ||= state.editing;
     Object.assign(state, { sheets, cuts, editing: false, canUndo: false, canRedo: false });
@@ -577,7 +576,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     state.rights = {
       edit: editing !== null,
       mark,
-      arrange: rights.arrange && mark,
       present: rights.present && page.presentation,
     };
     state.offers = {
@@ -886,7 +884,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (!state.editing) return false;
     switch (session?.opened.partKind) {
       case 'page':
-        return state.rights.arrange;
+        return state.rights.mark;
       case 'slide':
         return state.offers.slideLayouts.length > 0;
       case 'sheet':
