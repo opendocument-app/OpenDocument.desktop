@@ -63,6 +63,6 @@ function bytesOf(doc: OpenDocument, { marks, password }: CheckpointSource) {
 async function needsPassword(engine: Backend, bytes: Uint8Array, name: string) {
   const copy = await engine.open(bytes.slice(), { name });
   const needs = await copy.isPasswordEncrypted();
-  void copy.close();
+  void copy.close().catch(() => {});
   return needs;
 }

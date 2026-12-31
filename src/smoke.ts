@@ -4,6 +4,7 @@
   the app exits. `test/smoke.mjs` runs it for each document.
 */
 import { WasmBackend } from './core/wasm-backend';
+import { errorText } from './errors';
 import * as platform from './platform';
 import { makeCheckpoint } from './viewer/checkpoint';
 import type { startShell } from './viewer/shell';
@@ -104,7 +105,7 @@ async function trySecond(shell: Shell) {
 async function tryAll(shell: Shell, smoke: Smoke) {
   const { path, save, password } = smoke;
   const name = platform.baseName(path);
-  await shell.openPaths([path]);
+  await shell.receive([{ type: 'file', path }]);
   if (password !== null) {
     await waitFor('the question for the password', () => shows('password'));
     find<HTMLInputElement>('password-input')!.value = password;
@@ -135,7 +136,7 @@ export async function runSmoke(shell: Shell, smoke: Smoke) {
   window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason?.message ?? e.reason)));
   try {
     await platform.smokeReport(true, await tryAll(shell, smoke));
-  } catch (e: any) {
-    await platform.smokeReport(false, [String(e?.message ?? e), ...errors].join(' | '));
+  } catch (e) {
+    await platform.smokeReport(false, [errorText(e), ...errors].join(' | '));
   }
 }

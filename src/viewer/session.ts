@@ -50,7 +50,7 @@ export function createSession(
   let source = first;
   let closed = false;
 
-  const position = (): Promise<unknown> => frame.ask('getPosition').catch(() => null);
+  const position = () => frame.ask('getPosition').catch(() => null);
 
   return {
     opened,
@@ -94,7 +94,7 @@ export function createSession(
     /** The document as it is now, for a checkpoint. Null where it is in flux. */
     async snapshot(marked: boolean) {
       const { logs, applied } = marked ? { logs: [], applied: 0 } : await changes.logs();
-      const marks: string | null = marked ? await frame.ask('annotation.getAnnotations') : null;
+      const marks = marked ? await frame.ask('annotation.getAnnotations') : null;
       const at = await position();
       if (closed || (marked && !marks)) return null;
       const { name, path, origin = null } = source;

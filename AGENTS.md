@@ -51,6 +51,7 @@ src/viewer/checkpoint.ts   makes the file of a checkpoint
 src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus: everything from Tauri
+src/errors.ts              what was thrown, in words
 src/smoke.ts               goes through the window as a user does, to check a build
 src/preferences.ts         what is kept in the local storage
 src/recents.ts             the files opened last

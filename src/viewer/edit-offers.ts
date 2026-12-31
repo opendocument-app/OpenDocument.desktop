@@ -3,12 +3,14 @@
   ready, and the viewer shows the tools for that.
 */
 
+import type { EditGesture, FormatKey } from './page';
+
 export interface EditOffers {
   /** The calls of `odr.editing` that the page takes. None where the document
       cannot be edited. */
-  calls: string[];
+  calls: EditGesture[];
   /** The keys that `odr.editing.format` takes. */
-  formats: string[];
+  formats: FormatKey[];
   /** The document has cells: a sheet of a workbook, or a csv. */
   sheet: boolean;
   /** The layouts a new slide starts from; a presentation has some. */

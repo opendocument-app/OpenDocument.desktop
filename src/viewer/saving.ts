@@ -2,6 +2,7 @@
   Writes the open document to its file. A file that another program changed is
   not overwritten: the document lets go of it, and a save asks for a place.
 */
+import { errorText } from '../errors';
 import type { Recalculation } from '../core/backend';
 import type { Say } from './alert';
 import type { Collected } from './changes';
@@ -86,10 +87,9 @@ export function createSaving(host: SavingHost) {
       mine.setOrigin(now);
       await host.showSaved(recalc);
       return true;
-    } catch (e: any) {
+    } catch (e) {
       if (!isCurrent(mine)) return false;
-      const detail = e?.message || e?.name || String(e) || 'Unknown error.';
-      say(`${mine.source().name} could not be saved: ${detail} Your changes are still here.`);
+      say(`${mine.source().name} could not be saved: ${errorText(e)} Your changes are still here.`);
       return false;
     } finally {
       host.end();

@@ -189,7 +189,7 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
     async logs(): Promise<Logs> {
       for (;;) {
         const count = applied.length + waiting.length;
-        const log: string | null = editing() || inPage ? await page.ask('editing.getOperations') : null;
+        const log = editing() || inPage ? await page.ask('editing.getOperations') : null;
         // A save can take the log over meanwhile. It would be in here twice.
         if (count !== applied.length + waiting.length) continue;
         return { logs: [...applied, ...waiting, ...(log ? [log] : [])], applied: applied.length };
@@ -200,7 +200,7 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
         answer. */
     async pageHasEdits() {
       page.closeCell();
-      const log: string | null = await page.ask('editing.getOperations').catch(() => null);
+      const log = await page.ask('editing.getOperations').catch(() => null);
       return log === null || opsOf(log).length > 0;
     },
 

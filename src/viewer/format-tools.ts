@@ -5,7 +5,7 @@
 */
 import { controlsOf, keepFocus } from './controls';
 import { NO_OFFERS, type EditOffers } from './edit-offers';
-import type { Page } from './page';
+import type { FormatKey, FormatStyle, Page, SelectionStyle, ToggleProperty } from './page';
 
 export function createFormatTools(root: HTMLElement, page: Page) {
   const { find, all } = controlsOf(root);
@@ -22,28 +22,30 @@ export function createFormatTools(root: HTMLElement, page: Page) {
   const labelSelect = find<HTMLSelectElement>('label');
   const restartBtn = find<HTMLButtonElement>('restart');
 
-  const LABELS: Record<string, { label: object; name: string }[]> = JSON.parse(labelSelect.dataset.labels ?? '{}');
+  const LABELS: Record<string, { label: FormatStyle['listLabel']; name: string }[]> = JSON.parse(labelSelect.dataset.labels ?? '{}');
 
   let offers = NO_OFFERS;
   /** The size the selection has, in points; none where its runs differ. */
   let size: number | null = null;
   /** The kind of list the selection is in. */
-  let list: string | null = null;
+  let list: FormatStyle['list'] = null;
 
-  const format = (style: Record<string, unknown>) => page.call('editing.format', style);
+  const format = (style: FormatStyle) => page.call('editing.format', style);
+  const toggleOf = (b: HTMLElement) => b.dataset.viewerStyle as ToggleProperty;
   const isPressed = (b: HTMLElement) => b.getAttribute('aria-pressed') === 'true';
 
-  function paintStyles(style: Record<string, unknown>) {
-    const pressed: Record<string, boolean> = {
+  function paintStyles(style: SelectionStyle) {
+    const pressed: Record<ToggleProperty, boolean> = {
+      bold: style.bold === true,
+      italic: style.italic === true,
+      underline: style.underline === true,
+      strikethrough: style.strikethrough === true,
       superscript: style.position === 'super',
       subscript: style.position === 'sub',
       orderedList: style.list === 'ordered',
       unorderedList: style.list === 'unordered',
     };
-    for (const b of styleBtns) {
-      const name = b.dataset.viewerStyle ?? '';
-      b.setAttribute('aria-pressed', String(pressed[name] ?? style[name] === true));
-    }
+    for (const b of styleBtns) b.setAttribute('aria-pressed', String(pressed[toggleOf(b)]));
     for (const b of alignBtns) b.setAttribute('aria-pressed', String(style.align === b.dataset.viewerAlign));
   }
 
@@ -75,8 +77,8 @@ export function createFormatTools(root: HTMLElement, page: Page) {
   }
 
   /* A slide's list counts through, so it takes no start of its own. */
-  function paintList(style: Record<string, unknown>) {
-    const kind = typeof style.list === 'string' ? style.list : null;
+  function paintList(style: SelectionStyle) {
+    const kind = style.list ?? null;
     if (kind !== list || !labelSelect.options.length) {
       labelSelect.replaceChildren(
         new Option('–', ''),
@@ -92,7 +94,7 @@ export function createFormatTools(root: HTMLElement, page: Page) {
   }
 
   keepFocus(...styleBtns, ...sizeStepBtns, ...alignBtns, ...indentBtns, restartBtn);
-  for (const b of styleBtns) b.addEventListener('click', () => page.call('editing.toggle', b.dataset.viewerStyle));
+  for (const b of styleBtns) b.addEventListener('click', () => page.call('editing.toggle', toggleOf(b)));
   fontSelect.addEventListener('change', () => {
     if (fontSelect.value) format({ font: fontSelect.value });
   });
@@ -106,7 +108,7 @@ export function createFormatTools(root: HTMLElement, page: Page) {
     });
   }
   for (const b of alignBtns) {
-    b.addEventListener('click', () => format({ align: offers.sheet && isPressed(b) ? null : b.dataset.viewerAlign }));
+    b.addEventListener('click', () => format({ align: offers.sheet && isPressed(b) ? null : (b.dataset.viewerAlign as FormatStyle['align']) }));
   }
   // An item of a list moves by a level, any other paragraph by half an inch.
   for (const b of indentBtns) {
@@ -125,15 +127,15 @@ export function createFormatTools(root: HTMLElement, page: Page) {
       const formattable = calls.includes('format');
       const indents = calls.includes('shiftIndent');
       group.hidden = !formattable;
-      for (const el of keyed) el.hidden = !(el.dataset.viewerKey ?? '').split(' ').some((key) => formats.includes(key));
+      for (const el of keyed) el.hidden = !(el.dataset.viewerKey ?? '').split(' ').some((key) => formats.includes(key as FormatKey));
       listGroup.hidden = !(formattable && (formats.includes('list') || indents));
       for (const b of indentBtns) b.hidden = !indents;
       for (const b of alignBtns) b.hidden = sheet && b.dataset.viewerAlign === 'justify';
     },
-    showSelection(style: Record<string, unknown>) {
+    showSelection(style: SelectionStyle) {
       paintStyles(style);
-      paintFont(typeof style.font === 'string' ? style.font : '');
-      paintSize(typeof style.size === 'string' ? style.size : '');
+      paintFont(style.font ?? '');
+      paintSize(style.size ?? '');
       paintList(style);
     },
   };

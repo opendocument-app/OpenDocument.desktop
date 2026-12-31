@@ -10,7 +10,7 @@
 */
 import { controlsOf, keepFocus } from './controls';
 import type { EditOffers } from './edit-offers';
-import type { Page } from './page';
+import type { AnnotationTool, Page } from './page';
 import { createSignature, SIGNATURE_INK } from './signature';
 
 export interface MarkHost {
@@ -22,7 +22,7 @@ export interface MarkHost {
 }
 
 /* `#rrggbb` to the 0..1 rgb triple that the annotator takes. */
-function rgbOf(hex: string): number[] {
+function rgbOf(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
@@ -35,11 +35,11 @@ export function createMarkTools(root: HTMLElement, { page, colourOf, width }: Ma
   const signature = createSignature(root, armSignature);
 
   /** The tool that the page has armed, as it reports it. */
-  let armed: string | null = null;
+  let armed: AnnotationTool | null = null;
 
-  const styleOf = (tool: string) => ({ color: rgbOf(colourOf(tool)), width });
+  const styleOf = (tool: AnnotationTool) => ({ color: rgbOf(colourOf(tool)), width });
 
-  function press(tool: string) {
+  function press(tool: AnnotationTool) {
     if (tool !== 'stamp') page.call('annotation.press', tool, styleOf(tool));
     else if (armed === 'stamp') disarm();
     else if (signature.strokes()) armSignature();
@@ -49,7 +49,8 @@ export function createMarkTools(root: HTMLElement, { page, colourOf, width }: Ma
   /* A signature goes where the next tap is and never onto a selection, so it is
      armed without `press`. */
   function armSignature() {
-    page.call('annotation.setStamp', { strokes: signature.strokes() });
+    const strokes = signature.strokes();
+    page.call('annotation.setStamp', strokes && { strokes });
     page.call('annotation.setColor', rgbOf(SIGNATURE_INK.color));
     page.call('annotation.setWidth', SIGNATURE_INK.width);
     page.call('annotation.setTool', 'stamp');
@@ -60,7 +61,7 @@ export function createMarkTools(root: HTMLElement, { page, colourOf, width }: Ma
   }
 
   keepFocus(...toolBtns);
-  for (const b of toolBtns) b.addEventListener('click', () => press(b.dataset.viewerTool ?? 'highlight'));
+  for (const b of toolBtns) b.addEventListener('click', () => press(b.dataset.viewerTool as AnnotationTool));
 
   return {
     offer({ marks }: EditOffers) {
@@ -69,9 +70,9 @@ export function createMarkTools(root: HTMLElement, { page, colourOf, width }: Ma
     /** As the highlight colour of a document does: it marks a selection once, and
         it recolours the tool if the tool is armed. Otherwise only the input
         keeps the colour. */
-    recolour: (tool: string) => page.call('annotation.recolor', tool, styleOf(tool)),
+    recolour: (tool: AnnotationTool) => page.call('annotation.recolor', tool, styleOf(tool)),
     disarm,
-    showArmed(tool: string | null) {
+    showArmed(tool: AnnotationTool | null) {
       armed = tool;
       for (const b of toolBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerTool === armed));
       signToast.hidden = armed !== 'stamp';

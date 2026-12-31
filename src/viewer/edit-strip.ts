@@ -10,6 +10,7 @@ import { NO_OFFERS, type EditOffers } from './edit-offers';
 import { createFormatTools } from './format-tools';
 import { createInsertTools } from './insert-tools';
 import { createMarkTools } from './mark-tools';
+import type { AnnotationTool, SelectionStyle } from './page';
 import { createStripLayout } from './strip-layout';
 import { createStructureTools } from './structure-tools';
 
@@ -33,7 +34,7 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
 
   const colours = createColourTools(root, signal, {
     apply(tool, hex) {
-      if (tool.startsWith('mark:')) marks.recolour(tool.slice(5));
+      if (tool.startsWith('mark:')) marks.recolour(tool.slice(5) as AnnotationTool);
       // The pen takes the colour at once, and a colour picked for it arms it.
       else if (tool === 'pen') inserts.armPen();
       else frame.call('editing.format', { [tool]: hex });
@@ -65,7 +66,7 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
     colours.setSheet(offers.sheet);
   }
 
-  function showSelection(style: Record<string, unknown>) {
+  function showSelection(style: SelectionStyle) {
     styles.showSelection(style);
     colours.showSelection(style);
   }
@@ -98,7 +99,7 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
       layOut();
     },
     /** The page armed another tool for marks, or none. */
-    showArmed(tool: string | null) {
+    showArmed(tool: AnnotationTool | null) {
       marks.showArmed(tool);
       layOut();
     },

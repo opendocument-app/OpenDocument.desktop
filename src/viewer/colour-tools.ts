@@ -10,6 +10,7 @@
 */
 import { preference } from '../preferences';
 import { controlsOf, keepFocus, placeAcross } from './controls';
+import type { SelectionStyle } from './page';
 
 /*
   The apps' forty colours: eight hues, each from very light to very dark, laid
@@ -62,7 +63,7 @@ export interface ColourHost {
   /** Gives the selection or the tool the colour, or takes it off with null. */
   apply(tool: string, hex: string | null): void;
   /** The colours the document has, or null where it cannot say. */
-  documentColours(): Promise<unknown>;
+  documentColours(): Promise<string[] | null>;
 }
 
 export function createColourTools(root: HTMLElement, signal: AbortSignal, host: ColourHost) {
@@ -162,9 +163,9 @@ export function createColourTools(root: HTMLElement, signal: AbortSignal, host: 
   }
 
   /* The page's own colours, between the recent ones and the forty. */
-  function showPageColours(colours: unknown) {
-    if (!openFor || !Array.isArray(colours)) return;
-    const hexes = [...new Set(colours.map((c) => String(c).toLowerCase()))].filter((c) => HEX.test(c)).slice(0, OF_PAGE);
+  function showPageColours(colours: string[] | null) {
+    if (!openFor || !colours) return;
+    const hexes = [...new Set(colours.map((c) => c.toLowerCase()))].filter((c) => HEX.test(c)).slice(0, OF_PAGE);
     if (!hexes.length || palette.querySelector('[data-palette-section="Colors on this page"]')) return;
     palette
       .querySelector('[data-palette-section="Colors"]')
@@ -252,8 +253,8 @@ export function createColourTools(root: HTMLElement, signal: AbortSignal, host: 
     colourOf: (tool: string) => tools[tool]?.input.value ?? '#000000',
     /** What the selection has. The bars keep the colour picked last, which a
         press applies, as in the apps. */
-    showSelection(style: Record<string, unknown>) {
-      selected = typeof style.color === 'string' ? style.color : null;
+    showSelection(style: SelectionStyle) {
+      selected = style.color ?? null;
       highlightBtn.setAttribute('aria-pressed', String(typeof style.highlight === 'string'));
       fillBtn.setAttribute('aria-pressed', String(typeof style.fill === 'string'));
     },

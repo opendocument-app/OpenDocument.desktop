@@ -22,9 +22,9 @@ const PRINT_PREFIX: &str = "print-";
 
 #[derive(Default)]
 struct Shared {
-    /// The files that wait for a window, by window label.
-    pending: HashMap<String, Vec<String>>,
-    /// The windows whose frontend asked for its files, so it hears events.
+    /// What waits for a window to open it, by window label.
+    pending: HashMap<String, Vec<Arrival>>,
+    /// The windows whose frontend asked for its arrivals, so it hears events.
     ready: HashSet<String>,
     /// The markup that a print window shows, by window label.
     print: HashMap<String, PrintJob>,
@@ -32,6 +32,44 @@ struct Shared {
     open: HashMap<String, Vec<String>>,
     /// The document window that had the focus last.
     front: Option<String>,
+}
+
+/// What comes to a window to open.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Arrival {
+    File {
+        path: String,
+    },
+    /// A document of another window. Only the frontend looks into it.
+    Moved {
+        document: serde_json::Value,
+    },
+}
+
+fn files_of(paths: Vec<String>) -> Vec<Arrival> {
+    paths
+        .into_iter()
+        .map(|path| Arrival::File { path })
+        .collect()
+}
+
+/// Where a file is open, as the calling window sees it.
+#[derive(serde::Serialize)]
+#[serde(tag = "at", rename_all = "camelCase")]
+enum Found {
+    /// The path is the one under which the window has it.
+    Here {
+        path: String,
+    },
+    Elsewhere,
+    Nowhere,
+}
+
+#[derive(serde::Serialize)]
+struct WhereOpen {
+    here: Option<String>,
+    elsewhere: bool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -52,33 +90,27 @@ fn refuse_print_window(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// The files that wait for the calling window. After this call, the window
-/// gets later files as `open-paths` events.
+/// What waits for the calling window. After this call, the window gets the
+/// later ones as `arrivals` events.
 #[tauri::command]
-fn take_launch(window: WebviewWindow, state: tauri::State<'_, State>) -> Vec<String> {
+fn take_arrivals(window: WebviewWindow, state: tauri::State<'_, State>) -> Vec<Arrival> {
     let mut shared = state.shared.lock().unwrap();
     shared.ready.insert(window.label().to_string());
     shared.pending.remove(window.label()).unwrap_or_default()
 }
 
-/// Opens one new window for each path, or one empty window for no path. `at`
-/// is where on the screen, in logical pixels. Async, because Windows cannot make
-/// a window while the main thread waits for the command.
+/// Opens a new window with a document, or an empty one. `at` is where on the
+/// screen, in logical pixels. Async, because Windows cannot make a window while
+/// the main thread waits for the command.
 #[tauri::command(async)]
 fn open_window(
     app: AppHandle,
     window: WebviewWindow,
-    paths: Vec<String>,
+    arrival: Option<Arrival>,
     at: Option<(f64, f64)>,
 ) -> Result<(), String> {
     refuse_print_window(&window)?;
-    if paths.is_empty() {
-        return new_document_window(&app, Vec::new(), at).map(|_| ());
-    }
-    for path in paths {
-        new_document_window(&app, vec![path], at)?;
-    }
-    Ok(())
+    new_document_window(&app, arrival.into_iter().collect(), at).map(|_| ())
 }
 
 /// Tells which files the calling window has open.
@@ -94,84 +126,82 @@ fn tell_open(
     Ok(())
 }
 
-/// The path under which the calling window has the file open. Where another
-/// window has it, that one opens `hand`, or shows the file, and the answer is
-/// empty.
+/// The one of `paths` that names the same file as `wanted`, which is resolved.
+fn path_of(paths: &[String], wanted: &Path) -> Option<String> {
+    paths
+        .iter()
+        .find(|p| files::resolve(Path::new(p)) == wanted)
+        .cloned()
+}
+
+/// Finds the window that has the file open. Another window than the calling one
+/// comes to the front with it, or opens `instead` where that is given.
 #[tauri::command(async)]
 fn find_open(
     app: AppHandle,
     window: WebviewWindow,
     state: tauri::State<'_, State>,
     path: String,
-    hand: Option<String>,
-) -> Result<Option<String>, String> {
+    instead: Option<Arrival>,
+) -> Result<Found, String> {
     refuse_print_window(&window)?;
     let wanted = files::resolve(Path::new(&path));
     let open = state.shared.lock().unwrap().open.clone();
-    let has = |label: &str| {
-        open.get(label).and_then(|paths| {
-            paths
-                .iter()
-                .find(|p| files::resolve(Path::new(p)) == wanted)
-        })
-    };
-    if let Some(own) = has(window.label()) {
-        return Ok(Some(own.clone()));
+    if let Some(path) = open
+        .get(window.label())
+        .and_then(|paths| path_of(paths, &wanted))
+    {
+        return Ok(Found::Here { path });
     }
-    for label in open.keys() {
-        let (Some(theirs), Some(other)) = (has(label), app.get_webview_window(label)) else {
+    for (label, paths) in &open {
+        let (Some(path), Some(other)) = (path_of(paths, &wanted), app.get_webview_window(label))
+        else {
             continue;
         };
-        app.emit_to(
-            label,
-            "open-paths",
-            vec![hand.unwrap_or_else(|| theirs.clone())],
-        )
-        .map_err(|e| e.to_string())?;
+        let arrival = instead.unwrap_or(Arrival::File { path });
+        app.emit_to(label, "arrivals", vec![arrival])
+            .map_err(|e| e.to_string())?;
         bring_up(&other);
-        return Ok(Some(String::new()));
+        return Ok(Found::Elsewhere);
     }
-    Ok(None)
+    Ok(Found::Nowhere)
 }
 
-/// Where a file is open: its path in the calling window, and whether another
-/// window has it.
+/// Tells where a file is open: its path in the calling window, and whether
+/// another window has it. It can be both.
 #[tauri::command(async)]
-fn open_at(
+fn where_open(
     window: WebviewWindow,
     state: tauri::State<'_, State>,
     path: String,
-) -> Result<(Option<String>, bool), String> {
+) -> Result<WhereOpen, String> {
     refuse_print_window(&window)?;
     let wanted = files::resolve(Path::new(&path));
     let open = state.shared.lock().unwrap().open.clone();
-    let has = |paths: &Vec<String>| {
-        paths
+    Ok(WhereOpen {
+        here: open
+            .get(window.label())
+            .and_then(|paths| path_of(paths, &wanted)),
+        elsewhere: open
             .iter()
-            .find(|p| files::resolve(Path::new(p)) == wanted)
-            .cloned()
-    };
-    let here = open.get(window.label()).and_then(has);
-    let elsewhere = open
-        .iter()
-        .any(|(label, paths)| label != window.label() && has(paths).is_some());
-    Ok((here, elsewhere))
+            .any(|(label, paths)| label != window.label() && path_of(paths, &wanted).is_some()),
+    })
 }
 
 fn new_document_window(
     app: &AppHandle,
-    paths: Vec<String>,
+    arrivals: Vec<Arrival>,
     at: Option<(f64, f64)>,
 ) -> Result<WebviewWindow, String> {
     let state = app.state::<State>();
     let label = format!("doc-{}", state.next_window.fetch_add(1, Ordering::Relaxed));
-    if !paths.is_empty() {
+    if !arrivals.is_empty() {
         state
             .shared
             .lock()
             .unwrap()
             .pending
-            .insert(label.clone(), paths);
+            .insert(label.clone(), arrivals);
     }
     build_document_window(app, label, at).map_err(|e| e.to_string())
 }
@@ -321,7 +351,7 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
 
     if let Some(label) = target {
         drop(shared);
-        let _ = app.emit_to(&label, "open-paths", paths);
+        let _ = app.emit_to(&label, "arrivals", files_of(paths));
         if let Some(w) = app.get_webview_window(&label) {
             bring_up(&w);
         }
@@ -330,17 +360,17 @@ fn route_paths(app: &AppHandle, paths: Vec<String>) {
             .pending
             .entry(w.label().to_string())
             .or_default()
-            .extend(paths);
+            .extend(files_of(paths));
     } else if app.try_state::<title_bar::TitleBar>().is_none() {
         // macOS sends the files of a launch before the first window is made.
         shared
             .pending
             .entry("main".into())
             .or_default()
-            .extend(paths);
+            .extend(files_of(paths));
     } else {
         drop(shared);
-        let _ = new_document_window(app, paths, None);
+        let _ = new_document_window(app, files_of(paths), None);
     }
 }
 
@@ -416,7 +446,7 @@ pub fn run() {
                     .lock()
                     .unwrap()
                     .pending
-                    .insert("main".into(), paths);
+                    .insert("main".into(), files_of(paths));
             }
             app.manage(title_bar::TitleBar::read());
             menu::install(app.handle())?;
@@ -446,11 +476,11 @@ pub fn run() {
             files::read_file,
             files::write_file,
             files::file_origin,
-            take_launch,
+            take_arrivals,
             open_window,
             tell_open,
             find_open,
-            open_at,
+            where_open,
             start_print,
             take_print,
             set_menu_check,
