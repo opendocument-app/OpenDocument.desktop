@@ -30,7 +30,8 @@ src/viewer/title-bar.ts    the bar as the title bar: dragging, the window's butt
 src/viewer/document-frame.ts the frame of the rendered document, and the talk with it
 src/viewer/page.ts         what the parts of the viewer may ask of the rendered document
 src/viewer/parts.ts        what the overview lists, its pictures, the changes to the parts
-src/viewer/overview.ts     the overview itself: the list, its menu, the drag
+src/viewer/overview.ts     the overview itself: the list and its menu
+src/viewer/reorder.ts      a drag that moves an item of a list
 src/viewer/sheet-tabs.ts   the tabs of a workbook and their menu
 src/viewer/edit-offers.ts  what a page takes of edits, and the hint for it
 src/viewer/edit-strip.ts   the edit strip, made of the tools below
@@ -47,6 +48,8 @@ src/viewer/cell-notes.ts   the notes about cells: not shown, or not computed
 src/viewer/archive-entries.ts reads an entry of an open archive, or saves it
 src/viewer/views.ts        the views of a document: the whole, and its sheets, slides or pages
 src/viewer/print-markup.ts renders a document for the print window
+src/viewer/zoom.ts         the zoom of the page
+src/viewer/slide-show.ts   the slide show, over the whole window
 src/viewer/text-scale.ts   the size of the text for reading
 src/viewer/picture.ts      a picked picture, made ready for the engine
 src/viewer/controls.ts     finds the controls of a pane, places popups, hears a press outside

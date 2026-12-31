@@ -46,11 +46,9 @@ import { createSaving } from './saving';
 import { createSearch } from './search';
 import { createSession, sameStamp, type Rendered, type Session, type Source } from './session';
 import { createSheetTabs } from './sheet-tabs';
+import { createSlideShow } from './slide-show';
 import { createTextScale, keptTextScale } from './text-scale';
-
-const ZOOM_MIN = 0.25;
-const ZOOM_MAX = 4;
-const ZOOM_STEP = 1.25;
+import { createZoom } from './zoom';
 
 /*
   What the window says when the page refuses an edit. The page reports a
@@ -145,10 +143,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   const filename = find('filename');
   const kindDot = find('kind');
   const upBtn = find<HTMLButtonElement>('up');
-  const zoomBar = find('zoom');
-  const zoomOutBtn = find<HTMLButtonElement>('zoom-out');
-  const zoomInBtn = find<HTMLButtonElement>('zoom-in');
-  const zoomLabel = find<HTMLButtonElement>('zoom-level');
   const penBtn = find<HTMLButtonElement>('pen');
   const penIcon = find('pen-icon');
   const penDone = find('pen-done');
@@ -157,7 +151,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   const saveBtn = find<HTMLButtonElement>('save');
   const printBtn = find<HTMLButtonElement>('print');
   const presentBtn = find<HTMLButtonElement>('present');
-  const presentStopBtn = find<HTMLButtonElement>('present-stop');
   const history = find('history');
   /* In the bar in a narrow window, at the end of the strip in a wide one. */
   const undoBtns = all<HTMLButtonElement>('undo');
@@ -173,9 +166,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   let opening = new AbortController();
   /** True from the start of an open until the document shows. */
   let busy = false;
-  let currentZoom = 1;
-  /** A slide show runs. */
-  let presenting = false;
 
   const isDirty = () => session?.changes.dirty() ?? false;
   const canChange = () => state.rights.edit || state.rights.mark;
@@ -213,6 +203,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   const archiveEntries = createArchiveEntries({ files: platform, engine: backend, session: () => session, say });
   const cellNotes = createCellNotes(root);
   const search = createSearch(root, frame);
+  const zoom = createZoom(root, frame);
+  const slideShow = createSlideShow(root, signal, frame, () => state.editing);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
   const strip = createEditStrip(root, signal, {
     frame,
@@ -438,37 +430,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (on && inFront()) frame.focus();
   }
 
-  /*
-    The slide show is the page's: it fits a slide to the frame and steps it.
-    Here the frame gets the whole window, and the whole screen where the web
-    view gives it.
-  */
-  const PRESENTING = ['!fixed', '!inset-0', '!h-auto', '!w-auto', 'z-50'];
-
-  function present(on: boolean) {
-    if (!on) {
-      call('presentation.stop');
-      return;
-    }
-    // From the slide the edits act on, which need not be the top one in view.
-    const stays = frame.watch();
-    const from = state.editing ? ask('editing.currentSlide').catch(() => null) : Promise.resolve(null);
-    void from.then((slide) => {
-      if (!stays()) return;
-      if (typeof slide === 'number') call('presentation.start', slide);
-      else call('presentation.start');
-    });
-    void frameHost.requestFullscreen?.().catch(() => {});
-    frame.focus();
-  }
-
-  function paintPresenting(on: boolean) {
-    presenting = on;
-    for (const c of PRESENTING) frameHost.classList.toggle(c, on);
-    presentStopBtn.hidden = !on;
-    if (!on && document.fullscreenElement === frameHost) void document.exitFullscreen().catch(() => {});
-  }
-
   /* The bytes of the document with every change of the page. */
   function collect(from: Session) {
     return from.collect(state.rights.mark, state.offers.isSheet);
@@ -525,14 +486,14 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     frame.clear();
     search.offer(false);
     strip.reset();
-    paintPresenting(false);
+    slideShow.show(false);
     textScale.show(null);
     textScale.close();
     parts.close();
     say(null);
     cellNotes.showStale(0);
     upBtn.hidden = true;
-    zoomBar.hidden = true;
+    zoom.show(null);
     cellNotes.showCut(undefined);
     paintChrome();
   }
@@ -604,7 +565,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     const { rights, resume } = state;
     const editing = rights.edit && page.editing?.editable ? page.editing : null;
     const calls = editing?.gestures ?? [];
-    const [zoom, shown, scale, slideLayouts] = await Promise.all([
+    const [zoomNow, shown, scale, slideLayouts] = await Promise.all([
       ask('getZoom').catch(() => 1),
       session?.opened.partKind === 'sheet' ? ask('getPage').catch(() => 0) : 0,
       page.textScale ? ask('getTextScale').catch(() => null) : null,
@@ -631,8 +592,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     strip.offer(state.offers);
     textScale.show(scale);
     search.offer(page.search);
-    paintZoom(zoom);
-    zoomBar.hidden = false;
+    zoom.show(zoomNow);
     paintChrome();
     void parts.refresh();
     state.resume = newState().resume;
@@ -661,7 +621,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         void onReady(detail);
         break;
       case 'zoomChange':
-        paintZoom(detail.zoom);
+        zoom.show(detail.zoom);
         break;
       case 'editModeChange':
         state.editing = detail.editing;
@@ -691,7 +651,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         say('A PDF keeps at least one of its own pages.', 'warn');
         break;
       case 'presentationChange':
-        paintPresenting(detail.running);
+        slideShow.show(detail.running);
         break;
       case 'textScaleChange':
         textScale.show(detail);
@@ -722,21 +682,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         console.warn(`renderer error ${detail.code}: ${detail.message}`);
         break;
     }
-  }
-
-  function paintZoom(zoom: number) {
-    currentZoom = zoom;
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
-    zoomOutBtn.disabled = zoom <= ZOOM_MIN;
-    zoomInBtn.disabled = zoom >= ZOOM_MAX;
-  }
-
-  /* The label follows at once, so quick presses each take a step; the
-     page's `zoomChange` confirms it. */
-  function nudgeZoom(factor: number) {
-    const value = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, currentZoom * factor));
-    paintZoom(value);
-    call('setZoom', value);
   }
 
   /** Whether documents follow the dark mode of the system. */
@@ -951,13 +896,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     }
   }
 
-  presentBtn.addEventListener('click', () => present(true));
-  presentStopBtn.addEventListener('click', () => present(false));
-  // Escape leaves the full screen, and the page does not see the key.
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && presenting) present(false);
-  }, { signal });
-
   async function moveSheet(step: number) {
     const at = await ask('getPage');
     if (at === null) return;
@@ -967,10 +905,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
 
   for (const b of undoBtns) b.addEventListener('click', () => call(state.rights.mark ? 'annotation.undo' : 'editing.undo'));
   for (const b of redoBtns) b.addEventListener('click', () => call(state.rights.mark ? 'annotation.redo' : 'editing.redo'));
-
-  zoomInBtn.addEventListener('click', () => nudgeZoom(ZOOM_STEP));
-  zoomOutBtn.addEventListener('click', () => nudgeZoom(1 / ZOOM_STEP));
-  zoomLabel.addEventListener('click', () => call('resetZoom'));
 
   /* What the menu bar does with the document. */
   function menu(id: string) {
@@ -998,13 +932,13 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         if (canChange()) setMode(!state.editing);
         break;
       case 'zoom-in':
-        nudgeZoom(ZOOM_STEP);
+        zoom.zoomIn();
         break;
       case 'zoom-out':
-        nudgeZoom(1 / ZOOM_STEP);
+        zoom.zoomOut();
         break;
       case 'zoom-fit':
-        call('resetZoom');
+        zoom.fit();
         break;
       case 'text-larger':
         textScale.step(1);
@@ -1040,10 +974,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     },
     /** The document goes out of sight, and with it what lies over the window. */
     hide() {
-      if (presenting) {
-        present(false);
-        paintPresenting(false);
-      }
+      slideShow.leave();
       closePopups();
     },
     /** The changes are kept now: the document or the window goes to the back. */
@@ -1053,7 +984,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     dispose() {
       teardown();
       life.abort();
-      parts.stop();
       backend.stop();
     },
   };

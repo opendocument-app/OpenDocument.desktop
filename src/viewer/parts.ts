@@ -325,6 +325,5 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
       window.clearTimeout(timer);
       overview.close(false);
     },
-    stop: overview.stop,
   };
 }
