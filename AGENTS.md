@@ -127,8 +127,13 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
 ## Checks
 
 - `npm run check` type-checks the frontend.
-- `cargo test` in `src-tauri/` tests the file access. It needs `dist/`, so run
-  `npm run build` first.
+- `npm test` runs the unit tests in `test/unit/`, and `test/browser/`: the
+  frontend in the Chrome of the computer, with `fake-tauri.js` for the Rust
+  side.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` in
+  `src-tauri/` find nothing.
+- `cargo test` in `src-tauri/` tests the file access and who holds a checkpoint.
+  It needs `dist/`, so run `npm run build` first.
 - `node test/smoke.mjs <app binary>` opens every file in `test/documents/` in
   the built app, goes through the window by its controls, and saves a copy. CI
   runs it on all three systems. A file named `encrypted-<password>.<ext>` opens
