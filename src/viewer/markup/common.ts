@@ -1,20 +1,28 @@
 /*
-  What the start screen and the pane of a document have in common: the classes
-  of their buttons, the name of the app in the bar, and the panel without a
-  document.
+  What more than one part of the markup has: the round buttons, the bar, and
+  the name of the app in it.
 */
-import { logo } from '../icons';
+import { icon, logo } from '../icons';
 
-export const divider = 'mx-0.5 sm:mx-1.5 h-5 w-px shrink-0 bg-outline-variant';
 export const round =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-outline transition-colors hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
-/* Round in a narrow window, and with its word in a wide one. */
-export const pill =
-  'flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full border border-outline text-xs font-medium transition-colors hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
-export const tool =
-  'flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full border border-transparent px-1.5 text-sm leading-none transition-colors hover:bg-surface aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary disabled:opacity-40';
-export const select =
-  'h-6 cursor-pointer rounded-md border border-transparent bg-transparent py-0 pl-1.5 pr-1 text-xs text-on-surface-variant transition-colors hover:bg-surface disabled:opacity-40';
+/** The look of a button while it is pressed. */
+export const pressedLook = 'aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary';
+/** And while what it opens is open. */
+export const openedLook = 'aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary';
+
+/** The label of a control that has no text, for the mouse and for a screen reader. */
+export const named = (label: string) => `title="${label}" aria-label="${label}"`;
+
+/** Makes a button of a kind: `attributes` are its own, `face` is what shows. */
+export type ButtonOf = (attributes: string, label: string, face: string) => string;
+
+export const roundButton: ButtonOf = (attributes, label, face) =>
+  `<button ${attributes} type="button" ${named(label)} class="${round}">${face}</button>`;
+
+/** Both are in several places, each time as buttons of another kind. */
+export const undoAndRedo = (button: ButtonOf) =>
+  button('data-viewer-undo disabled', 'Undo', icon('undo')) + button('data-viewer-redo disabled', 'Redo', icon('redo'));
 
 export const barClass = 'flex shrink-0 items-center gap-3 border-b border-outline-variant bg-surface-container px-3 py-2';
 
