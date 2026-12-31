@@ -19,14 +19,8 @@ const shell = startShell({
 
 const smoke = await platform.smokePath();
 if (smoke) {
-  const errors: string[] = [];
-  window.addEventListener('error', (e) => errors.push(String(e.message)));
-  window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason?.message ?? e.reason)));
-  try {
-    await platform.smokeReport(true, await shell.smoke(smoke.path, smoke.save_to, smoke.password));
-  } catch (e: any) {
-    await platform.smokeReport(false, [String(e?.message ?? e), ...errors].join(' | '));
-  }
+  const { runSmoke } = await import('./smoke');
+  await runSmoke(shell, smoke);
 } else {
   await platform.onOpenPaths((paths) => void shell.openPaths(paths));
 }

@@ -1,14 +1,14 @@
 /*
   Runs the built app in its smoke mode on every file in `test/documents/`.
-  The app opens the file, waits for the rendered page, saves a copy where the
-  window would offer a save, reports one line, and exits.
+  The app opens a copy of the file, waits for the rendered page, saves it where
+  the window would offer a save, reports one line, and exits.
 
     node test/smoke.mjs <path to the app binary>
 
-  A file named `*-<password>.<ext>` is opened with that password.
+  A file named `encrypted-<password>.<ext>` is opened with that password.
 */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -18,12 +18,11 @@ const out = mkdtempSync(join(tmpdir(), 'odr-smoke-'));
 const TIMEOUT_MS = 90_000;
 
 function run(file) {
-  const password = file.match(/-([^-.]+)\.[^.]+$/)?.[1];
-  const env = {
-    ...process.env,
-    ODR_DESKTOP_SMOKE: join(documents, file),
-    ODR_DESKTOP_SMOKE_SAVE: join(out, file),
-  };
+  const password = file.match(/^encrypted-(.+)\.[^.]+$/)?.[1];
+  // The app saves over the file it opens.
+  const copy = join(out, file);
+  copyFileSync(join(documents, file), copy);
+  const env = { ...process.env, ODR_DESKTOP_SMOKE: copy, ODR_DESKTOP_SMOKE_SAVE: '1' };
   if (password) env.ODR_DESKTOP_SMOKE_PASSWORD = password;
   return new Promise((done) => {
     const child = spawn(binary, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });

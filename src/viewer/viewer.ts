@@ -18,7 +18,6 @@ import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
 import { choiceButton, createAlert } from './alert';
-import { makeCheckpoint } from './checkpoint';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
 import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
@@ -364,12 +363,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!on && !pane) paintRecents();
   }
 
-  /** What the panel said, in order. The smoke mode reports it on a failure. */
-  const trail: string[] = [];
-
   /* The message can paint before the engine starts a long call. */
   function setBusy(message: string) {
-    trail.push(message);
     passwordForm.hidden = true;
     spinner.hidden = false;
     idleIcon.hidden = true;
@@ -381,7 +376,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   function setIdle(message: string, detail: string, isError = false) {
-    trail.push(`${message} (${detail})`);
     passwordForm.hidden = true;
     uploadIcon.hidden = false;
     lockIcon.hidden = true;
@@ -822,7 +816,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       frame.focus();
       frame.focusEntry(resume.entry);
     }
-    readyHook?.();
   }
 
   function takeSheetNames(names: unknown) {
@@ -1306,23 +1299,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   else setIdle(IDLE_TITLE, IDLE_HINT);
   showResult(false);
 
-  /* A checkpoint of the open document goes to the disk, comes back and goes. */
-  async function smokeCheckpoint() {
-    const { content, about } = (await snapshot())!;
-    const { bytes } = await makeCheckpoint(keeper, content);
-    const id = `smoke${Date.now()}`;
-    await platform.keepCheckpoint({ ...about, path: null, origin: null, id, time: Date.now() }, bytes);
-    const listed = (await platform.checkpoints()).some((c) => c.id === id);
-    const back = await platform.checkpointBytes(id);
-    await platform.dropCheckpoint(id);
-    if (!listed || back.length !== bytes.length) throw new Error('the checkpoint did not come back');
-    if ((await platform.checkpoints()).some((c) => c.id === id)) throw new Error('the checkpoint did not go');
-    return ` kept=${bytes.length}B`;
-  }
-
-  /* Called once each time a frame reports that it is ready. */
-  let readyHook: (() => void) | null = null;
-
   return {
     openPath,
     openBlank,
@@ -1372,55 +1348,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       life.abort();
       parts.stop();
       backend.stop();
-    },
-    /** Opens the file, waits for the frame, and gives what the window shows. */
-    async smoke(path: string, saveTo: string | null, password: string | null): Promise<string> {
-      /* Runs `step` and waits for the frame it mounts to report. */
-      const shown = async (step: () => Promise<void>) => {
-        const ready = new Promise<void>((resolve) => {
-          readyHook = resolve;
-        });
-        await step();
-        if (!session) throw new Error(trail.join(' > '));
-        await Promise.race([
-          ready,
-          new Promise((_, reject) => setTimeout(() => reject(new Error('the frame did not report')), 30000)),
-        ]);
-        readyHook = null;
-      };
-      await shown(async () => open({ bytes: await platform.readFile(path), name: platform.baseName(path), path }, { password }));
-      const names = (state.sheets.length ? state.sheets : ['document']).join('|');
-      // An archive opens its first entry as a click on it does, and goes back.
-      let entry = '';
-      if (session?.opened.archive) {
-        const listing = new DOMParser().parseFromString((await session.opened.doc.render(0)).html, 'text/html');
-        const first = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
-        if (!first) throw new Error('the archive lists no entry');
-        const archive = session.source().name;
-        await shown(() => openEntry(first, false, ''));
-        if (parents.at(-1)?.name !== archive) throw new Error(`${first} did not open: ${trail.at(-1)}`);
-        entry = ` entry=${session?.source().name}`;
-        await shown(openParent);
-        if (session?.source().name !== archive || parents.length) throw new Error('the way back did not reach the archive');
-      }
-      let saved = '';
-      // Only a document that the window would save.
-      if (saveTo && session && canChange()) {
-        const { bytes } = await collect(session);
-        await platform.writeFile(saveTo, bytes);
-        const back = await platform.readFile(saveTo);
-        if (back.length !== bytes.length) throw new Error(`wrote ${bytes.length} bytes, read ${back.length}`);
-        saved = ` saved=${bytes.length}B`;
-        if (session.opened.password !== null) {
-          const copy = await backend.open(back, {});
-          if (!(await copy.isPasswordEncrypted())) throw new Error('the copy has no password');
-          await copy.decrypt(password ?? '');
-          await copy.close();
-          saved += ' encrypted';
-        }
-        saved += await smokeCheckpoint();
-      }
-      return `${session?.source().name}: views=[${names}] editable=${state.rights.edit} markable=${state.rights.mark} searchable=${search.isOffered()} engine=${backend.version() || __ODR_VERSION__}${entry}${saved}`;
     },
   };
 }

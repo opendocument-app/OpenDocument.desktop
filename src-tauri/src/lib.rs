@@ -243,14 +243,14 @@ fn set_menu_check(app: AppHandle, id: String, checked: bool) -> Result<(), Strin
     menu::set_check(&app, &id, checked)
 }
 
-/// What the smoke mode does: `ODR_DESKTOP_SMOKE` names a file to open, and
-/// `ODR_DESKTOP_SMOKE_SAVE` names a path to save a copy to, and
-/// `ODR_DESKTOP_SMOKE_PASSWORD` is the password of an encrypted file. The frontend
+/// What the smoke mode does: `ODR_DESKTOP_SMOKE` names a file to open,
+/// `ODR_DESKTOP_SMOKE_SAVE=1` has it saved over that file, and
+/// `ODR_DESKTOP_SMOKE_PASSWORD` is the password of an encrypted one. The frontend
 /// reports, and the app exits. CI uses this to check a build.
 #[derive(serde::Serialize)]
 struct Smoke {
     path: String,
-    save_to: Option<String>,
+    save: bool,
     password: Option<String>,
 }
 
@@ -262,13 +262,11 @@ fn smoke_path(window: WebviewWindow) -> Option<Smoke> {
     let path = std::env::var("ODR_DESKTOP_SMOKE")
         .ok()
         .filter(|p| !p.is_empty())?;
-    let save_to = std::env::var("ODR_DESKTOP_SMOKE_SAVE")
-        .ok()
-        .filter(|p| !p.is_empty());
+    let save = std::env::var("ODR_DESKTOP_SMOKE_SAVE").is_ok_and(|v| v == "1");
     let password = std::env::var("ODR_DESKTOP_SMOKE_PASSWORD").ok();
     Some(Smoke {
         path,
-        save_to,
+        save,
         password,
     })
 }
