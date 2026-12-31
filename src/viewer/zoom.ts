@@ -3,44 +3,41 @@
   back to the size that fits.
 */
 import { controlsOf } from './controls';
-import type { Page } from './page';
+import type { DocumentFrame } from './document-frame';
 
 const MIN = 0.25;
 const MAX = 4;
 const STEP = 1.25;
 
-export function createZoom(root: HTMLElement, page: Page) {
+export function createZoom(root: HTMLElement, frame: DocumentFrame) {
   const { find } = controlsOf(root);
   const bar = find('zoom');
   const outBtn = find<HTMLButtonElement>('zoom-out');
   const inBtn = find<HTMLButtonElement>('zoom-in');
   const label = find<HTMLButtonElement>('zoom-level');
 
-  let current = 1;
-
   /** The zoom of the page, or null without one. */
   function show(zoom: number | null) {
     bar.hidden = zoom === null;
     if (zoom === null) return;
-    current = zoom;
     label.textContent = `${Math.round(zoom * 100)}%`;
     outBtn.disabled = zoom <= MIN;
     inBtn.disabled = zoom >= MAX;
   }
 
-  /* The label follows at once, so quick presses each take a step; the page's
-     `zoomChange` confirms it. */
+  /* From where the page is, so quick presses each take a step. */
   function zoomBy(factor: number) {
     // The menu asks also where no page is.
     if (bar.hidden) return;
-    const zoom = Math.min(MAX, Math.max(MIN, current * factor));
-    show(zoom);
-    page.call('setZoom', zoom);
+    frame.inTurn(async () => {
+      const zoom = (await frame.ask('getZoom')) * factor;
+      frame.call('setZoom', Math.min(MAX, Math.max(MIN, zoom)));
+    });
   }
 
   const zoomIn = () => zoomBy(STEP);
   const zoomOut = () => zoomBy(1 / STEP);
-  const fit = () => page.call('resetZoom');
+  const fit = () => frame.inTurn(async () => frame.call('resetZoom'));
 
   inBtn.addEventListener('click', zoomIn);
   outBtn.addEventListener('click', zoomOut);

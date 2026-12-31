@@ -107,9 +107,6 @@ const popups = () => `<!-- What the comment button opens. The comment goes where
      placed, and this goes with it. -->
 <p data-viewer-sign-toast hidden role="status" class="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md bg-on-surface px-4 py-2.5 text-sm text-surface shadow-lg">Tap where the signature goes.</p>
 
-<!-- The way out of a slide show. -->
-<button data-viewer-present-stop hidden type="button" title="End the slide show (Escape)" aria-label="End the slide show" class="fixed right-3 top-3 z-[60] flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white">${icon('close', 'h-5 w-5')}</button>
-
 <!-- What the text size button opens, under it: a popup rather than a bar, so
      the page keeps its room. It changes what is shown here, never the sizes
      in the file. Ten steps from 75% to 300%, as in the apps; the size is kept
@@ -167,7 +164,10 @@ ${messages()}</div>
   ${openingPanel()}
   <div data-viewer-result hidden class="flex h-full">
     ${overview()}
-    <div data-viewer-frame-host class="h-full min-w-0 flex-1 bg-surface-container"></div>
+    <div data-viewer-slide-show class="h-full min-w-0 flex-1 bg-surface-container">
+      <div data-viewer-frame-host class="h-full"></div>
+      <button data-viewer-present-stop hidden type="button" title="End the slide show (Escape)" aria-label="End the slide show" class="fixed right-3 top-3 z-[60] flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white">${icon('close', 'h-5 w-5')}</button>
+    </div>
   </div>
   ${overviewMenu()}
 </div>

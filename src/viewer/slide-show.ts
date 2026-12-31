@@ -1,7 +1,8 @@
 /*
   The slide show. It is the page's: it fits a slide to the frame and steps it.
   Here the frame gets the whole window, and the whole screen where the web view
-  gives it.
+  gives it. The button that ends it is in the same box, as a full screen shows
+  nothing else.
 */
 import { controlsOf } from './controls';
 import type { DocumentFrame } from './document-frame';
@@ -16,7 +17,7 @@ export function createSlideShow(
   isEditing: () => boolean,
 ) {
   const { find } = controlsOf(root);
-  const box = find('frame-host');
+  const box = find('slide-show');
   const startBtn = find<HTMLButtonElement>('present');
   const stopBtn = find<HTMLButtonElement>('present-stop');
 

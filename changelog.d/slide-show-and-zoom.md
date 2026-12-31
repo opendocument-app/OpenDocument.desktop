@@ -1,0 +1,2 @@
+- The button that ends a slide show works in full screen
+- Quick zoom steps all count
