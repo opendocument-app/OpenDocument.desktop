@@ -177,6 +177,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     doc.root.remove();
     tell();
     if (listed && docs.length) list.open();
+    else list.close();
   }
 
   /* The document goes to a window of its own, with its changes and its place. */
