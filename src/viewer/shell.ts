@@ -12,26 +12,19 @@
 */
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
-import { icon } from './icons';
-import { toneOf } from './markup';
+import { createDocumentList } from './document-list';
 import type { StartScreen, StartScreenHost } from './start-screen';
+import { createTabBar, type TabDocument } from './tab-bar';
 import type { Viewer } from './viewer';
 
 /** Room for tabs and for two documents beside each other. */
 const WIDE = window.matchMedia('(min-width: 800px)');
-const TAB = 120;
-/** How far from the bar a tab is dropped to become a window. */
-const OUT = 40;
 
 const APP_NAME = 'OpenDocument Reader';
 
-interface Doc {
+interface Doc extends TabDocument {
   root: HTMLElement;
   viewer: Viewer;
-  name: string;
-  path: string | null;
-  dirty: boolean;
-  seen: number;
   loading: boolean;
   /** The checkpoint it was made for. */
   kept: string | null;
@@ -63,33 +56,8 @@ export interface ShellOptions {
   mount(root: HTMLElement, pane: PaneEvents): Viewer;
 }
 
-const ROUND =
-  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-outline transition-colors hover:bg-surface aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary';
-
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) {
-  const el = document.createElement(tag);
-  el.className = className;
-  if (el instanceof HTMLButtonElement) el.type = 'button';
-  return el;
-}
-
-function iconButton(name: 'close' | 'plus' | 'split', label: string, className: string) {
-  const button = element('button', className);
-  button.innerHTML = icon(name);
-  button.title = button.ariaLabel = label;
-  return button;
-}
-
-function ago(time: number) {
-  const minutes = Math.round((time - Date.now()) / 60_000);
-  if (minutes > -1) return 'just now';
-  const say = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-  return minutes > -60 ? say.format(minutes, 'minute') : say.format(Math.round(minutes / 60), 'hour');
-}
-
 export function startShell({ stage, start, mount }: ShellOptions) {
-  const homeRoot = element('div', '');
-  stage.append(homeRoot);
+  const homeRoot = stage.appendChild(document.createElement('div'));
   const docs: Doc[] = [];
   /** The document last touched; null while the start screen shows. */
   let active: Doc | null = null;
@@ -98,159 +66,28 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   const inPair = (doc: Doc | null) => pair !== null && doc !== null && pair.includes(doc);
   const two = () => WIDE.matches && inPair(active);
 
-  /* What stands where the name was. */
-  const bar = element('div', 'flex min-w-0 flex-1 items-center justify-end gap-1');
-  const tabs = element('div', 'flex min-w-0 flex-1 items-center gap-1 overflow-hidden');
-  tabs.setAttribute('role', 'tablist');
-  tabs.ariaLabel = 'Open documents';
-  const count = element(
-    'button',
-    'flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg border border-outline px-1.5 text-xs font-semibold tabular-nums transition-colors hover:bg-surface aria-expanded:bg-surface',
-  );
-  count.title = 'Open documents';
-  count.setAttribute('aria-haspopup', 'dialog');
-  const splitBtn = iconButton('split', 'Side by side', ROUND);
-  const addBtn = iconButton('plus', 'Open another file', ROUND);
-  // Room to drag the window by, however many tabs there are.
-  const grab = element('span', 'w-8 shrink-0 self-stretch');
-  bar.append(tabs, grab, count, splitBtn, addBtn);
-
-  const list = element(
-    'div',
-    'fixed z-50 max-h-[70dvh] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-outline-variant bg-surface p-1.5 shadow-lg',
-  );
-  list.hidden = true;
-  list.setAttribute('role', 'dialog');
-  list.ariaLabel = 'Open documents';
-  document.body.append(list);
-
   const home = start(homeRoot, { openFile, openBlank, restore });
 
-  function dot() {
-    const el = element('span', 'h-2 w-2 shrink-0 rounded-full bg-primary');
-    el.setAttribute('role', 'img');
-    el.title = el.ariaLabel = 'Unsaved changes';
-    return el;
-  }
-
-  function closer(doc: Doc, className: string) {
-    const button = iconButton('close', `Close: ${doc.name}`, className);
-    button.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void close(doc);
-    });
-    return button;
-  }
-
-  function tabOf(doc: Doc) {
-    const on = doc === active;
-    const tab = element(
-      'div',
-      `group relative flex h-7 min-w-0 max-w-56 flex-1 items-center overflow-hidden rounded-lg transition-colors ${on ? 'bg-surface' : inPair(doc) && two() ? 'bg-surface/60' : 'hover:bg-surface/60'}`,
-    );
-    const band = element('span', `absolute inset-x-0 top-0 h-0.5 bg-current ${toneOf(doc.name)}`);
-    const button = element('button', 'flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3 pr-1 text-left text-sm font-medium');
-    button.setAttribute('role', 'tab');
-    button.setAttribute('aria-selected', String(on));
-    button.title = doc.path ?? doc.name;
-    const name = element('span', 'min-w-0 truncate');
-    name.textContent = doc.name;
-    button.append(name);
-    if (doc.dirty) button.append(dot());
-    button.addEventListener('click', () => show(doc));
-    letDrag(button, doc);
-    tab.addEventListener('auxclick', (e) => {
-      if (e.button === 1) void close(doc);
-    });
-    const cross = closer(
-      doc,
-      `mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition ${on ? 'hover:bg-surface-container' : 'absolute right-0 bg-surface opacity-0 focus-visible:opacity-100 group-hover:opacity-100'}`,
-    );
-    tab.append(band, button, cross);
-    return tab;
-  }
-
-  /* A tab dropped away from the bar becomes a window. The name follows the
-     pointer once a drop there would do so. */
-  function letDrag(button: HTMLButtonElement, doc: Doc) {
-    let ghost: HTMLElement | null = null;
-    const isOut = (e: PointerEvent) =>
-      e.clientY > bar.getBoundingClientRect().bottom + OUT ||
-      e.clientY < -OUT ||
-      e.clientX < -OUT ||
-      e.clientX > window.innerWidth + OUT;
-    const end = () => {
-      ghost?.remove();
-      ghost = null;
-    };
-    button.addEventListener('pointerdown', (e) => {
-      if (e.button === 0) button.setPointerCapture(e.pointerId);
-    });
-    button.addEventListener('pointermove', (e) => {
-      if (!button.hasPointerCapture(e.pointerId)) return;
-      if (!isOut(e)) return end();
-      if (!ghost) {
-        ghost = element(
-          'div',
-          'pointer-events-none fixed z-50 max-w-56 truncate rounded-lg border border-outline-variant bg-surface px-3 py-1.5 text-sm font-medium shadow-lg',
-        );
-        ghost.textContent = doc.name;
-        document.body.append(ghost);
-      }
-      ghost.style.left = `${e.clientX + 8}px`;
-      ghost.style.top = `${e.clientY + 8}px`;
-    });
-    button.addEventListener('pointerup', (e) => {
-      const out = button.hasPointerCapture(e.pointerId) && isOut(e);
-      end();
-      if (out) void moveOut(doc, [e.screenX - 100, e.screenY - 20]);
-    });
-    button.addEventListener('lostpointercapture', end);
-  }
-
-  /* New tabs under a pressed pointer would take the click, or the tab that is
-     dragged, away. So they wait until it is up. */
-  let pressed = false;
-  let waiting = false;
-  tabs.addEventListener('pointerdown', () => (pressed = true));
-  const up = () => {
-    if (!pressed) return;
-    // The click comes after it.
-    window.setTimeout(() => {
-      pressed = false;
-      if (waiting) paintTabs();
-    });
-  };
-  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, up);
-  window.addEventListener('pointermove', (e) => {
-    if (!e.buttons) up();
+  const documents = () => ({
+    docs,
+    active,
+    shown: two() ? [...pair!] : active ? [active] : [],
+    wide: WIDE.matches,
   });
-
-  function paintTabs() {
-    waiting = pressed;
-    if (pressed) return;
-    const many = docs.length > (active ? 1 : 0);
-    const wide = WIDE.matches;
-    tabs.hidden = grab.hidden = !(wide && many);
-    splitBtn.hidden = !(wide && active && docs.length > 1);
-    splitBtn.setAttribute('aria-pressed', String(two()));
-    // A narrow bar has room for one of the two, and the list opens files too.
-    addBtn.hidden = !active || (!wide && docs.length > 1);
-    count.textContent = String(docs.length);
-    count.hidden = !many;
-    if (tabs.hidden) {
-      tabs.replaceChildren();
-      return;
-    }
-    const focused = tabs.contains(document.activeElement);
-    const room = () => Math.max(1, Math.floor((tabs.clientWidth + 4) / (TAB + 4)));
-    count.hidden = docs.length <= room();
-    const fits = room();
-    const some = docs.slice(0, fits);
-    if (active && !some.includes(active)) some[some.length - 1] = active;
-    tabs.replaceChildren(...some.map(tabOf));
-    if (focused) tabs.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
-  }
+  const tabBar = createTabBar<Doc>({
+    documents,
+    show,
+    close: (doc) => void close(doc),
+    moveOut: (doc, at) => void moveOut(doc, at),
+    split,
+    add: () => show(null),
+  });
+  const list = createDocumentList<Doc>(tabBar.count, {
+    documents,
+    show,
+    close: (doc) => void close(doc),
+    pick: () => void home.pick(),
+  });
 
   function paintTitle() {
     void platform.setTitle(!active ? APP_NAME : active.dirty ? `${active.name} — Edited` : active.name);
@@ -277,24 +114,15 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     // The bar of a document that still opens, or asks for its password, is not
     // there yet.
     const root = active?.root ?? homeRoot;
-    // The bar loses the focus as it moves, and the tabs as they are made again.
-    const focused = bar.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const opened = root.querySelector('[data-viewer-open]:not([hidden])') !== null;
-    const at = root.querySelector(opened ? '[data-viewer-tabs]' : '[data-shell-tabs]');
-    if (at && bar.parentElement !== at) at.append(bar);
-    paintTabs();
-    if (focused && !bar.contains(document.activeElement)) {
-      const tab = tabs.querySelector<HTMLElement>('[aria-selected=true], [role=tab]');
-      const gone = tabs.contains(focused) || !bar.contains(focused) || focused.hidden;
-      (gone ? (tab ?? count) : focused).focus();
-    }
+    tabBar.moveTo(root.querySelector(opened ? '[data-viewer-tabs]' : '[data-shell-tabs]'));
     paintTitle();
   }
 
   /** Brings a document to the front, in the half last touched where two show. */
   function show(doc: Doc | null) {
     if (doc && !docs.includes(doc)) return;
-    showList(false);
+    list.close();
     const before = active;
     if (before !== doc) {
       before?.viewer.hide();
@@ -338,7 +166,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     const rest = pair?.find((d) => d !== doc) ?? null;
     const paired = inPair(doc);
     if (paired) pair = null;
-    const listed = !list.hidden;
+    const listed = list.isOpen();
     if (doc === active) {
       active = null;
       show((paired && rest) || lately([]));
@@ -348,7 +176,8 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     doc.viewer.dispose();
     doc.root.remove();
     tell();
-    if (listed) showList(docs.length > 0);
+    if (listed && docs.length) list.open();
+    else list.close();
   }
 
   /* The document goes to a window of its own, with its changes and its place. */
@@ -377,7 +206,8 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     }
   }
 
-  splitBtn.addEventListener('click', () => {
+  /* Two documents side by side, or one again. */
+  function split() {
     if (two()) pair = null;
     else {
       const other = lately([active]);
@@ -385,65 +215,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
       pair = docs.indexOf(active) < docs.indexOf(other) ? [active, other] : [other, active];
     }
     paint();
-  });
-  addBtn.addEventListener('click', () => show(null));
-
-  function rowOf(doc: Doc) {
-    const row = element('div', 'flex items-center rounded-lg transition-colors hover:bg-surface-container');
-    const button = element('button', 'flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2 text-left');
-    const band = element('span', `h-8 w-1 shrink-0 rounded-full bg-current ${toneOf(doc.name)}`);
-    const text = element('span', 'min-w-0 flex-1');
-    const name = element('span', 'block truncate text-sm font-medium');
-    name.textContent = doc.name;
-    const when = element('span', 'block text-xs text-on-surface-variant');
-    when.textContent = doc === active ? 'Now' : ago(doc.seen);
-    text.append(name, when);
-    button.append(band, text);
-    if (doc.dirty) button.append(dot());
-    if (doc === active) button.setAttribute('aria-current', 'true');
-    button.addEventListener('click', () => show(doc));
-    row.append(
-      button,
-      closer(doc, 'mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-surface'),
-    );
-    return row;
   }
-
-  function showList(on: boolean) {
-    const focused = list.contains(document.activeElement);
-    list.hidden = !on;
-    count.setAttribute('aria-expanded', String(on));
-    if (!on) {
-      if (focused) count.focus();
-      return;
-    }
-    const title = element('p', 'px-2 pb-1 pt-1.5 text-xs font-medium text-on-surface-variant');
-    title.textContent = 'Open documents';
-    const add = element(
-      'button',
-      'mt-1 flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left text-sm font-medium transition-colors hover:bg-surface-container',
-    );
-    add.innerHTML = icon('plus');
-    add.append('Open a file');
-    add.addEventListener('click', () => {
-      showList(false);
-      void home.pick();
-    });
-    // The one shown, then the last seen. The tabs keep the order they opened in.
-    const seen = (doc: Doc) => (doc === active ? Infinity : doc.seen);
-    const rows = [...docs].sort((a, b) => seen(b) - seen(a) || 0);
-    list.replaceChildren(title, ...rows.map(rowOf), add);
-    const box = count.getBoundingClientRect();
-    list.style.top = `${box.bottom + 6}px`;
-    list.style.left = `${Math.max(8, Math.min(box.right - list.offsetWidth, window.innerWidth - list.offsetWidth - 8))}px`;
-    list.querySelector('button')?.focus();
-  }
-
-  count.addEventListener('click', () => showList(list.hidden === true));
-  document.addEventListener('mousedown', (e) => {
-    const target = e.target as Node;
-    if (!list.hidden && !list.contains(target) && !count.contains(target)) showList(false);
-  });
 
   /* The next tab, and after the last the first. */
   function next(step: number) {
@@ -454,16 +226,14 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !list.hidden) showList(false);
-    if (e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) {
-      e.preventDefault();
-      next(e.shiftKey ? -1 : 1);
-    }
+    if (e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    next(e.shiftKey ? -1 : 1);
   });
 
   /* A press on a half, outside of its document, which reports its own. */
   function touched(doc: Doc) {
-    if (!list.hidden) showList(false);
+    list.close();
     if (doc !== active && two() && inPair(doc)) show(doc);
   }
 
@@ -523,8 +293,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   }
 
   function add(job: Job, name: string, path: string | null, kept: string | null = null) {
-    const root = element('div', '');
-    stage.append(root);
+    const root = stage.appendChild(document.createElement('div'));
     const doc: Doc = { root, name, path, dirty: false, seen: Date.now(), viewer: null!, loading: false, kept };
     doc.viewer = mount(root, {
       onDocument(about) {
@@ -536,7 +305,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
       },
       onDirty(dirty) {
         doc.dirty = dirty;
-        paintTabs();
+        tabBar.paint();
         paintTitle();
       },
       onTouch: () => touched(doc),
@@ -665,13 +434,10 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   });
 
   WIDE.addEventListener('change', paint);
-  let width = 0;
-  new ResizeObserver(() => {
-    if (bar.clientWidth === width) return;
-    width = bar.clientWidth;
-    showList(false);
-    paintTabs();
-  }).observe(bar);
+  tabBar.onResize(() => {
+    list.close();
+    tabBar.paint();
+  });
   paint();
 
   return { receive, menu };

@@ -24,7 +24,8 @@ import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
 import { createEditStrip } from './edit-strip';
 import { createKeptChanges } from './kept-changes';
 import { createLeaving } from './leaving';
-import { paneMarkup, toneOf } from './markup';
+import { paneMarkup } from './markup/document';
+import { toneOf } from './markup/formats';
 import type { PaneEvents } from './shell';
 import {
   detectType,
