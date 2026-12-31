@@ -3,7 +3,7 @@
   the recent ones. It is the web app's one, without samples.
 */
 import { icon } from '../icons';
-import { barClass, home, panel } from './common';
+import { barClass, home } from './common';
 import { band, BLANKS, ink, type Kind } from './formats';
 
 /* The page drawn on a tile: lines of text, a grid, two slides, or shapes. */
@@ -67,42 +67,45 @@ function tile(t: (typeof BLANKS)[number]) {
 }
 
 /* As on the web app: new documents first, then a way to open a file, then the
-   recent documents. */
-const startPanel = () =>
-  panel(
-    '',
-    'Start',
-    `
-      <div class="mt-10 flex flex-col gap-10">
-        <ul
-          data-viewer-kept
-          hidden
-          class="divide-y divide-outline-variant rounded-2xl border border-outline-variant bg-surface-container/50"
-        ></ul>
-        <section aria-label="New">
-          <h2 class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
-          <div class="grid max-w-2xl grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
-            ${BLANKS.map(tile).join('')}
-          </div>
-        </section>
+   recent documents. The whole of it takes a drop; its border is transparent
+   until a file is dragged over it. */
+const startPanel = () => `
+<div data-viewer-zone class="h-full overflow-y-auto border-2 border-transparent transition-colors">
+  <div class="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
+    <h1 data-viewer-status class="text-2xl font-semibold tracking-tight">Start</h1>
+    <p data-viewer-hint class="mt-1 text-sm text-on-surface-variant"></p>
 
-        <section aria-label="Open">
-          <h2 class="mb-4 text-sm font-medium text-on-surface-variant">Open</h2>
-          <div class="flex flex-col items-start gap-4 rounded-2xl border border-outline-variant bg-surface-container/50 p-5 sm:flex-row sm:items-center">
-            <button data-viewer-pick type="button" class="flex shrink-0 items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">${icon('folder', 'h-4 w-4')}Open a file…</button>
-            <p class="text-sm leading-relaxed text-on-surface-variant">ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more. The file stays on this computer.</p>
-          </div>
-        </section>
+    <div class="mt-10 flex flex-col gap-10">
+      <ul
+        data-viewer-kept
+        hidden
+        class="divide-y divide-outline-variant rounded-2xl border border-outline-variant bg-surface-container/50"
+      ></ul>
+      <section aria-label="New">
+        <h2 class="mb-4 text-sm font-medium text-on-surface-variant">New</h2>
+        <div class="grid max-w-2xl grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5">
+          ${BLANKS.map(tile).join('')}
+        </div>
+      </section>
 
-        <section data-viewer-recents hidden aria-label="Recent">
-          <div class="mb-4 flex items-center justify-between">
-            <h2 class="text-sm font-medium text-on-surface-variant">Recent</h2>
-            <button data-viewer-recents-clear type="button" class="rounded-full px-2 py-0.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container">Clear</button>
-          </div>
-          <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-2xl border border-outline-variant"></ul>
-        </section>
-      </div>`,
-  );
+      <section aria-label="Open">
+        <h2 class="mb-4 text-sm font-medium text-on-surface-variant">Open</h2>
+        <div class="flex flex-col items-start gap-4 rounded-2xl border border-outline-variant bg-surface-container/50 p-5 sm:flex-row sm:items-center">
+          <button data-viewer-pick type="button" class="flex shrink-0 items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">${icon('folder', 'h-4 w-4')}Open a file…</button>
+          <p class="text-sm leading-relaxed text-on-surface-variant">ODT, ODS, ODP, DOCX, XLSX, PPTX, PDF and more. The file stays on this computer.</p>
+        </div>
+      </section>
+
+      <section data-viewer-recents hidden aria-label="Recent">
+        <div class="mb-4 flex items-center justify-between">
+          <h2 class="text-sm font-medium text-on-surface-variant">Recent</h2>
+          <button data-viewer-recents-clear type="button" class="rounded-full px-2 py-0.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container">Clear</button>
+        </div>
+        <ul data-viewer-recents-list class="divide-y divide-outline-variant overflow-hidden rounded-2xl border border-outline-variant"></ul>
+      </section>
+    </div>
+  </div>
+</div>`;
 
 /** The start screen. */
 export function startMarkup() {

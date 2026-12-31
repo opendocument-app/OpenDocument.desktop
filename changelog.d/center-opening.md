@@ -1,0 +1,1 @@
+- A document that opens or asks for its password does so in the middle of the window

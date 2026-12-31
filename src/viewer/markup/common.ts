@@ -25,21 +25,3 @@ export const home = () => `
     <span class="hidden text-sm sm:inline [[data-tabs]_&]:hidden">OpenDocument&nbsp;Reader</span>
   </div>
   <div data-shell-tabs class="flex min-w-0 flex-1 empty:hidden"></div>`;
-
-/* What a pane shows without a document. The whole of it takes a drop; its
-   border is transparent until a file is dragged over it. */
-export const panel = (icon: string, title: string, rest: string) => `
-<div data-viewer-panel class="h-full">
-  <div data-viewer-zone class="h-full overflow-y-auto border-2 border-transparent transition-colors">
-    <div class="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-12">
-      <div class="flex items-center">
-        ${icon}
-        <div class="min-w-0">
-          <h1 data-viewer-status class="text-2xl font-semibold tracking-tight">${title}</h1>
-          <p data-viewer-hint class="mt-1 text-sm text-on-surface-variant"></p>
-        </div>
-      </div>
-${rest}
-    </div>
-  </div>
-</div>`;
