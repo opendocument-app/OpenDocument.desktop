@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "print",
-  "description": "What a print window may call. The app commands refuse these windows too.",
+  "description": "What a print window may call.",
   "windows": ["print-*"],
-  "permissions": ["core:event:default", "core:webview:allow-print", "core:window:allow-set-title"]
+  "permissions": ["print-window", "core:event:default", "core:webview:allow-print", "core:window:allow-set-title"]
 }

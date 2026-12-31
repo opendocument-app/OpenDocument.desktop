@@ -1,0 +1,35 @@
+# What each kind of window may call of the app's own commands. A command that is
+# in neither list can be called by no window.
+
+[[permission]]
+identifier = "document-window"
+description = "The commands of the windows that show documents."
+commands.allow = [
+  "read_file",
+  "write_file",
+  "file_stamp",
+  "take_arrivals",
+  "open_window",
+  "tell_open",
+  "find_open",
+  "where_open",
+  "start_print",
+  "set_menu_check",
+  "title_action",
+  "show_menu",
+  "maximize_area",
+  "smoke_path",
+  "smoke_report",
+  "keep_checkpoint",
+  "list_checkpoints",
+  "read_checkpoint",
+  "drop_checkpoint",
+  "discard_checkpoint",
+  "hold_checkpoint",
+  "free_checkpoint",
+]
+
+[[permission]]
+identifier = "print-window"
+description = "The one command of the windows that print."
+commands.allow = ["take_print"]

@@ -12,6 +12,8 @@ use tauri::menu::{
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::{document_windows, print};
+
 const WEBSITE: &str = "https://opendocument.app";
 const ISSUES: &str = "https://github.com/opendocument-app/OpenDocument.desktop/issues";
 
@@ -210,20 +212,21 @@ pub fn act(app: &AppHandle, id: &str, target: Option<WebviewWindow>) {
         "report" => {
             let _ = app.opener().open_url(ISSUES, None::<&str>);
         }
-        "quit" => crate::close_all_windows(app),
+        "quit" => document_windows::close_all_windows(app),
         _ => match target {
             // A print window takes no command but to close.
-            Some(w) if w.label().starts_with(crate::PRINT_PREFIX) => {
-                if id.starts_with("close-") {
+            Some(w) if print::is_print_window(w.label()) => match id {
+                "close-document" | "close-window" => {
                     let _ = w.close();
                 }
-            }
+                _ => {}
+            },
             Some(w) => {
                 let _ = app.emit_to(w.label(), "menu", id);
             }
             // Only New Window and Open make sense with no window.
             None if id == "new-window" || id == "open" => {
-                let _ = crate::new_document_window(app, Vec::new(), None);
+                let _ = document_windows::new_document_window(app, Vec::new(), None);
             }
             None => {}
         },
@@ -246,9 +249,10 @@ pub fn shortcut(app: &AppHandle, key: char, ctrl: bool, shift: bool, alt: bool) 
     })
 }
 
-pub fn set_check(app: &AppHandle, id: &str, checked: bool) -> Result<(), String> {
+#[tauri::command]
+pub fn set_menu_check(app: AppHandle, id: String, checked: bool) -> Result<(), String> {
     let checks = app.state::<Checks>();
-    match id {
+    match id.as_str() {
         "darken" => checks
             .darken
             .set_checked(checked)

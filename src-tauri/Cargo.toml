@@ -1,6 +1,7 @@
 [package]
 name = "opendocument-desktop"
-version = "0.1.0"
+# The version of the app is the one in package.json.
+version = "0.0.0"
 description = "OpenDocument Reader for Windows, macOS and Linux"
 license = "MPL-2.0"
 repository = "https://github.com/opendocument-app/OpenDocument.desktop"

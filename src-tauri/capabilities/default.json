@@ -4,6 +4,7 @@
   "description": "What the document windows may call.",
   "windows": ["main", "doc-*"],
   "permissions": [
+    "document-window",
     "core:default",
     "core:window:allow-set-title",
     "core:window:allow-start-dragging",
