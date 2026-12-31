@@ -43,6 +43,9 @@ src/viewer/mark-tools.ts   the marks of a pdf
 src/viewer/signature.ts    the signature pad
 src/viewer/comment-form.ts the strip a comment is typed into
 src/viewer/search.ts       the search strip
+src/viewer/cell-notes.ts   the notes about cells: not shown, or not computed
+src/viewer/archive-entries.ts reads an entry of an open archive, or saves it
+src/viewer/print-markup.ts renders a document for the print window
 src/viewer/text-scale.ts   the size of the text for reading
 src/viewer/picture.ts      a picked picture, made ready for the engine
 src/viewer/controls.ts     finds the controls of a pane, and places popups
