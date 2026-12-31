@@ -17,12 +17,14 @@ import type { Backend, OpenDocument, Recalculation, View } from '../core/backend
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { clearRecents, forgetRecent, recentFiles, rememberRecent } from '../recents';
-import { createAutosave } from './autosave';
+import { choiceButton, createAlert } from './alert';
 import { makeCheckpoint } from './checkpoint';
 import { controlsOf, keepFocus } from './controls';
 import { createDocumentFrame } from './document-frame';
 import { editHint, NO_OFFERS, type EditOffers } from './edit-offers';
 import { createEditStrip } from './edit-strip';
+import { createKeptChanges, timeOf } from './kept-changes';
+import { createLeaving } from './leaving';
 import { paneMarkup, recentItem, toneOf } from './markup';
 import type { Elsewhere, PaneEvents } from './shell';
 import {
@@ -37,8 +39,9 @@ import {
   type Rights,
 } from './open-document';
 import { createParts } from './parts';
+import { createSaving } from './saving';
 import { createSearch } from './search';
-import { createSession, type Rendered, type Session, type Snapshot, type Source } from './session';
+import { createSession, sameOrigin, type Rendered, type Session, type Source } from './session';
 import { createSheetTabs } from './sheet-tabs';
 import { createTextScale, keptTextScale } from './text-scale';
 
@@ -151,14 +154,6 @@ export interface ViewerOptions {
   pane?: PaneEvents;
 }
 
-/** A document on its way to another window: a checkpoint, a file, or a blank one. */
-export interface Moved {
-  name: string;
-  kept?: string;
-  path?: string;
-  position?: unknown;
-}
-
 export type Viewer = ReturnType<typeof mountViewer>;
 
 export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOptions) {
@@ -198,7 +193,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   const zoomLabel = find<HTMLButtonElement>('zoom-level');
   const cutNote = find('cut');
   const staleNote = find('stale');
-  const alertNote = find('alert');
   const keptList = find('kept');
   const penBtn = find<HTMLButtonElement>('pen');
   const penIcon = find('pen-icon');
@@ -231,14 +225,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   let presenting = false;
 
   let passwordAnswer: ((password: string) => void) | null = null;
-  /** The checkpoint that this document is, from the start of its restore. */
-  let keptId: string | null = null;
-  /** It is on its way to the screen. */
-  let restoring = false;
-  /** It is on its way to another window. */
-  let moving = false;
-  /** The user let the changes go, and the document is about to close. */
-  let discarded = false;
   const isDirty = () => session?.changes.dirty() ?? false;
   const canChange = () => state.rights.edit || state.rights.mark;
   /** False for a document beside or behind the one in use: it must not take the focus. */
@@ -267,6 +253,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   });
   const { call, ask, inTurn } = frame;
 
+  const { say, asks } = createAlert(root, (message) => {
+    // Its bar does not show now.
+    if (!inFront()) pane?.onAlert(message);
+  });
+
   const search = createSearch(root, frame);
   const textScale = createTextScale(root, signal, (scale) => call('setTextScale', scale));
   const strip = createEditStrip(root, signal, {
@@ -274,7 +265,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     focusPage() {
       if (inFront()) frame.focus();
     },
-    say: (message) => showAlert(message, 'warn'),
+    say: (message) => say(message, 'warn'),
   });
 
   const sheetTabs = createSheetTabs(root, signal, {
@@ -307,7 +298,54 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     },
     slideLayout: strip.slideLayout,
     inTurn,
-    say: (message) => showAlert(message, 'warn'),
+    say: (message) => say(message, 'warn'),
+  });
+
+  const saving = createSaving({
+    files: platform,
+    session: () => session,
+    canSave: canChange,
+    collect,
+    isOpenElsewhere: async (path) => (await pane?.isOpen(path)) ?? false,
+    say,
+    begin() {
+      saveBtn.disabled = true;
+      return nextFrame();
+    },
+    written(mine, path) {
+      rememberRecent(path);
+      showName(mine.source());
+      keptChanges.saved();
+    },
+    left(mine) {
+      showName(mine.source());
+      paintChrome();
+    },
+    showSaved,
+    end: paintChrome,
+  });
+
+  const keptChanges = createKeptChanges({
+    files: platform,
+    keeper,
+    isDirty,
+    isBusy: () => frame.isBusy().catch(() => true),
+    snapshot,
+    say,
+    saveCopy: () => void saving.save(true),
+  });
+
+  const leaving = createLeaving(root, {
+    files: platform,
+    frame,
+    session: () => session,
+    page: () => state,
+    isOpening: () => busy,
+    asks: () => pane?.onAsk(),
+    say,
+    save: saving.save,
+    alone: saving.alone,
+    keepForMove: keptChanges.keepForMove,
   });
 
   function showName({ name, path }: Source) {
@@ -446,38 +484,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     showCut(state.cuts.get(state.sheets.length ? state.sheets[state.index] : ''));
   }
 
-  const ALERT_TONES = {
-    error: ['bg-red-50', 'text-red-700', 'dark:bg-red-950/40', 'dark:text-red-300'],
-    warn: ['bg-amber-50', 'text-amber-800', 'dark:bg-amber-950/40', 'dark:text-amber-200'],
-  };
-  let alertTimer: number | undefined;
-  /** The alert is the one about changes that are not kept. */
-  let saysNotKept = false;
-  type Action = [label: string, run: () => void];
-  function actionButton([label, run]: Action) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'mr-3 font-semibold underline underline-offset-2 hover:no-underline';
-    button.textContent = label;
-    button.addEventListener('click', run);
-    return button;
-  }
-  /* An alert with a choice in it stays until the choice is made. */
-  function showAlert(message: string | null, tone: keyof typeof ALERT_TONES = 'error', choices: Action[] = []) {
-    window.clearTimeout(alertTimer);
-    saysNotKept = false;
-    alertNote.textContent = message ?? '';
-    if (choices.length) alertNote.append(' ', ...choices.map(actionButton));
-    alertNote.hidden = !message;
-    for (const t of Object.values(ALERT_TONES)) alertNote.classList.remove(...t);
-    if (message) alertNote.classList.add(...ALERT_TONES[tone]);
-    if (message && tone === 'warn' && !choices.length) alertTimer = window.setTimeout(() => showAlert(null), 6000);
-    // Its bar does not show now.
-    if (message && tone === 'error' && !inFront()) pane?.onAlert(message);
-  }
-
   function showRefused() {
-    if (session?.changes.hasRefused()) showAlert('Some of your changes could not be saved and were taken back.');
+    if (session?.changes.hasRefused()) say('Some of your changes could not be saved and were taken back.');
     session?.changes.tellRefused();
   }
   function showStale(count: number) {
@@ -565,7 +573,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   function setMode(on: boolean) {
-    showAlert(null);
+    say(null);
     if (state.rights.mark) {
       state.editing = on;
       if (!on) strip.disarmMarks();
@@ -610,191 +618,51 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!on && document.fullscreenElement === frameHost) void document.exitFullscreen().catch(() => {});
   }
 
-  /* One save or print after the other: each starts with what the engine has. */
-  let last: Promise<unknown> = Promise.resolve();
-  function alone<T>(job: () => Promise<T> | undefined): Promise<T | undefined> {
-    const next = last.then(job);
-    last = next.catch(() => {});
-    return next;
-  }
-
   /* The bytes of the document with every change of the page. */
-  const collect = (from: Session) => from.collect(state.rights.mark, state.offers.sheet);
-
-  /*
-    Writes the document to its file, or to a new file for "Save As" and for a
-    document that was never saved. The file keeps the format it was opened
-    as, so "Save As" offers only that extension.
-
-    A sheet is recalculated before the save. If that changed cells the page
-    does not show anew, the workbook renders again, so the page shows what the
-    file holds. True where the file has it all.
-
-    A file that another program changed is not overwritten, unless "Save As"
-    picked it.
-  */
-  async function saveDocument(as = false): Promise<boolean> {
-    const mine = session;
-    if (!mine || !canChange()) return false;
-    showAlert(null);
-    let picked: string | null = null;
-    const { name, path } = mine.source();
-    if (as || !path) {
-      picked = await platform.pickSaveTarget(path ?? name, extensionOf(name));
-      if (!picked || session !== mine) return false;
-      if (await pane?.isOpen(picked)) {
-        showAlert(`${platform.baseName(picked)} is open too. Close it first, or pick another name.`);
-        return false;
-      }
-    }
-    const save = async () => {
-      // The save before this one can have changed the path.
-      const target = picked ?? mine.source().path;
-      if (session !== mine || !target) return false;
-      if (!picked && (await fileChanged(mine, target))) {
-        if (session === mine) leaveFile(mine);
-        return false;
-      }
-      return session === mine && writeTo(mine, target);
-    };
-    return (await alone(save)) ?? false;
+  function collect(from: Session) {
+    return from.collect(state.rights.mark, state.offers.sheet);
   }
 
-  async function writeTo(mine: Session, target: string): Promise<boolean> {
-    const { changes } = mine;
-    saveBtn.disabled = true;
-    await nextFrame();
-    try {
-      const { bytes, recalc, written } = await collect(mine);
-      await platform.writeFile(target, bytes);
-      if (session !== mine) return false;
-      mine.savedAs(bytes, platform.baseName(target), target);
-      rememberRecent(target);
-      showName(mine.source());
-      written();
-      // The file has the changes, so the checkpoint goes. What was typed while
-      // the file was written starts the next one.
-      autosave.forget();
-      if (changes.dirty()) keepSoon();
-      const now = await platform.fileOrigin(target);
-      if (session !== mine) return false;
-      mine.setOrigin(now);
-      if (!state.rights.mark) {
-        // The file is written: a render that fails leaves the old page.
-        if (changes.isBehind()) await renderAgain().catch((e) => console.warn(e));
-        showUncomputed(recalc);
-        // else the new page says it, once it is ready
-        if (changes.isBehind()) showRefused();
-      }
-      return true;
-    } catch (e: any) {
-      if (session !== mine) return false;
-      const detail = e?.message || e?.name || String(e) || 'Unknown error.';
-      showAlert(`${mine.source().name} could not be saved: ${detail} Your changes are still here.`);
-      return false;
-    } finally {
-      paintChrome();
-    }
+  async function snapshot() {
+    return (await session?.snapshot(state.rights.mark)) ?? null;
   }
 
-  /*
-    Checkpoints of unsaved changes go to the data directory of the app. The
-    user's file is written by a save alone.
-  */
-  const at = (time: number) =>
-    new Date(time).toLocaleString(undefined, {
-      timeStyle: 'short',
-      ...(new Date(time).toDateString() === new Date().toDateString() ? {} : { dateStyle: 'medium' }),
-    });
-  /** The last checkpoint asked to go. A window that closes waits for it. */
-  let dropping: Promise<unknown> = Promise.resolve();
-  const drop = (id: string) => (dropping = platform.dropCheckpoint(id).catch((e) => console.warn(e)));
-
-  const snapshot = async () => (await session?.snapshot(state.rights.mark)) ?? null;
-
-  /** False where the engine refused some of the changes. */
-  async function keepSnapshot(id: string, { content, about }: Snapshot, time: number) {
-    const { bytes, whole } = await makeCheckpoint(keeper, content);
-    await platform.keepCheckpoint({ ...about, id, time }, bytes);
-    return whole;
-  }
-
-  const autosave = createAutosave({
-    busy: () => frame.isBusy().catch(() => true),
-    read: snapshot,
-    keep: keepSnapshot,
-    drop,
-    hold(id) {
-      void platform.holdCheckpoint(id);
-      return () => void platform.freeCheckpoint(id);
-    },
-    failed(since) {
-      showAlert(`Changes since ${at(since)} could not be kept. Save a copy now.`, 'error', [
-        ['Save a copy', () => void saveDocument(true)],
-      ]);
-      saysNotKept = true;
-    },
-    works() {
-      if (saysNotKept) showAlert(null);
-    },
-  });
-
-  function keepSoon() {
-    if (isDirty()) autosave.changed();
-    else autosave.forget();
+  /* A save recalculates a sheet. If that changed cells the page does not show
+     anew, the workbook renders again, so the page shows what the file holds. */
+  async function showSaved(recalc: Recalculation | null) {
+    if (state.rights.mark) return;
+    // The file is written: a render that fails leaves the old page.
+    if (session?.changes.isBehind()) await renderAgain().catch((e) => console.warn(e));
+    showUncomputed(recalc);
+    // else the new page says it, once it is ready
+    if (session?.changes.isBehind()) showRefused();
   }
 
   /* Opens a checkpoint as the document: not saved yet, and a save goes to the
      original. If the original changed since, a save asks for another place. */
   async function restore(kept: platform.Checkpoint): Promise<void> {
     if (elsewhere) return elsewhere.restore(kept);
-    if (keptId === kept.id || !(await mayGo())) return;
-    keptId = kept.id;
-    /* A tab without a document goes, and one that has one stays as it is. */
-    const stop = (message: string | null) => {
-      keptId = null;
-      stay();
-      if (session) showAlert(message);
-      else return failed(message ?? '', '');
-    };
+    if (keptChanges.id() === kept.id || !(await leaving.mayGo())) return;
     const { signal: current } = opening;
-    // Another window can have it, since the list was painted.
-    if (!(await platform.holdCheckpoint(kept.id))) return stop(null);
-    let bytes: Uint8Array;
+    let found: Awaited<ReturnType<typeof keptChanges.load>> = null;
+    let message: string | null = null;
     try {
-      bytes = await platform.checkpointBytes(kept.id);
+      found = await keptChanges.load(kept, current);
     } catch (e) {
       console.warn(e);
-      void platform.freeCheckpoint(kept.id);
-      return stop(NOT_RESTORED);
+      message = NOT_RESTORED;
     }
-    const now = kept.path ? await platform.fileOrigin(kept.path) : null;
-    // Closed meanwhile.
-    if (current.aborted) return void platform.freeCheckpoint(kept.id);
-    const changed = now !== null && !sameOrigin(kept.origin, now);
-    // Without its original, a save asks for a place too.
-    const path = changed || !now ? null : kept.path;
-    await open({ bytes, name: kept.name, path, origin: kept.origin }, { kept, position: kept.position });
-    if (changed && session && isDirty()) sayChanged(session);
+    if (current.aborted) return;
+    if (found) {
+      await open(found.source, { kept, position: kept.position });
+      if (found.changed && session && isDirty()) saving.sayChanged(session);
+      return;
+    }
+    // A tab without a document goes, and one that has one stays as it is.
+    leaving.stay();
+    if (session) say(message);
+    else await failed(message ?? '', '');
   }
-
-  /** Whether the file is another one than was opened or last saved. */
-  async function fileChanged(mine: Session, path: string) {
-    const now = await platform.fileOrigin(path);
-    const known = mine.source().origin ?? null;
-    return now !== null && known !== null && !sameOrigin(known, now);
-  }
-
-  /* The file belongs to another program now, so a save asks for a place. */
-  function leaveFile(mine: Session) {
-    mine.leaveFile();
-    showName(mine.source());
-    paintChrome();
-    sayChanged(mine);
-  }
-
-  const sameOrigin = (a: platform.Origin | null, b: platform.Origin | null) =>
-    a?.size === b?.size && a?.modified === b?.modified;
 
   /* The checkpoints on the start screen. */
   async function paintKept() {
@@ -812,92 +680,23 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         name.textContent = kept.name;
         const when = document.createElement('span');
         when.className = 'block text-xs text-on-surface-variant';
-        when.textContent = `Unsaved changes from ${at(kept.time)} were kept.`;
+        when.textContent = `Unsaved changes from ${timeOf(kept.time)} were kept.`;
         text.append(name, when);
         row.append(
           text,
-          actionButton(['Restore', () => void restore(kept)]),
-          actionButton(['Discard', () => void platform.discardCheckpoint(kept.id).then(paintKept)]),
+          choiceButton(['Restore', () => void restore(kept)]),
+          choiceButton(['Discard', () => void platform.discardCheckpoint(kept.id).then(paintKept)]),
         );
         return row;
       }),
     );
   }
 
-  /* The file that just opened has a checkpoint. */
-  async function offerKept(path: string) {
-    const mine = session;
-    const kept = (await platform.checkpoints().catch(() => [])).find((c) => c.path === path);
-    if (!kept || session !== mine || isDirty()) return;
-    showAlert(`Unsaved changes from ${at(kept.time)} were kept.`, 'warn', [
-      ['Restore', () => void restore(kept)],
-      [
-        'Discard',
-        () => {
-          void platform.discardCheckpoint(kept.id);
-          showAlert(null);
-        },
-      ],
-    ]);
-  }
-
-  /*
-    True if the document may go: it has no changes, or a question saved them or
-    let them go. It takes no input from then on, until `stay`.
-  */
-  async function mayGo(): Promise<boolean> {
-    if (moving) return false;
-    const mine = session;
-    if (!mine) return true;
-    // What was typed while a save ran is asked about again.
-    while (isDirty() || !(await holdToGo(mine))) {
-      if (session !== mine) return false;
-      pane?.onAsk();
-      const answer = await platform.askToSave(mine.source().name, canChange());
-      if (answer === 'cancel' || moving || session !== mine) return false;
-      if (answer === 'discard') {
-        discarded = root.inert = true;
-        return true;
-      }
-      if (!(await saveDocument())) return false;
-    }
-    return session === mine;
-  }
-
-  /* Stops the input of a document that is about to go. False where it has
-     changes, also in a cell that is still open, and it goes on. */
-  async function holdToGo({ changes }: Session) {
-    const focused = frame.hasFocus();
-    root.inert = true;
-    let clean = true;
-    if (state.editing && state.rights.edit) {
-      clean = !(await changes.pageHasEdits());
-    } else if (state.editing) {
-      // Its answer comes after what the page had to say before.
-      await ask('getPosition').catch(() => null);
-    }
-    if (clean && !changes.dirty()) return true;
-    stay();
-    if (focused) frame.focus();
-    return false;
-  }
-
-  /** It does not go after all. */
-  function stay() {
-    if (moving) return;
-    discarded = root.inert = false;
-  }
-
   function teardown() {
     opening.abort();
-    // One that did not get to the screen is still there to restore.
-    if (restoring) autosave.leave();
-    else autosave.forget();
-    restoring = false;
-    keptId = null;
+    keptChanges.close();
     parents = [];
-    stay();
-    keeper.stop();
+    leaving.stay();
     session?.close();
     session = null;
     state = newState();
@@ -908,7 +707,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     textScale.show(null);
     textScale.close();
     parts.close();
-    showAlert(null);
+    say(null);
     showStale(0);
     upBtn.hidden = true;
     zoomBar.hidden = true;
@@ -1045,7 +844,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         break;
       case 'editModeChange':
         state.editing = detail?.editing === true;
-        if (detail?.reason) showAlert(REFUSALS[detail.reason] ?? detail.message, 'warn');
+        if (detail?.reason) say(REFUSALS[detail.reason] ?? detail.message, 'warn');
         paintChrome();
         break;
       case 'editChange':
@@ -1055,7 +854,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         // An undo can bring back a sheet, or take one.
         if (takesSheets()) ask('editing.sheetNames').then(takeSheetNames, () => {});
         if (session?.opened.parts === 'slide') parts.refreshSoon();
-        keepSoon();
+        keptChanges.update();
         paintChrome();
         break;
       case 'pageChange':
@@ -1065,10 +864,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         paintSheetTabs();
         break;
       case 'editRefused':
-        showAlert(REFUSALS[detail?.reason] ?? detail?.message ?? 'That edit was not taken.', 'warn');
+        say(REFUSALS[detail?.reason] ?? detail?.message ?? 'That edit was not taken.', 'warn');
         break;
       case 'annotationRefused':
-        showAlert('A PDF keeps at least one of its own pages.', 'warn');
+        say('A PDF keeps at least one of its own pages.', 'warn');
         break;
       case 'presentationChange':
         paintPresenting(detail?.running === true);
@@ -1095,7 +894,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         state.canUndo = detail?.canUndo === true;
         state.canRedo = detail?.canRedo === true;
         void parts.refresh();
-        keepSoon();
+        keptChanges.update();
         paintChrome();
         break;
       case 'error':
@@ -1128,10 +927,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     opening = new AbortController();
     const { signal: current } = opening;
     parents = how.parents ?? [];
-    keptId = kept?.id ?? null;
-    restoring = kept !== undefined;
-    autosave.opened();
-    if (kept) autosave.adopt(kept.id, () => void platform.freeCheckpoint(kept.id));
+    keptChanges.opens(kept);
     busy = true;
     try {
       const request = { name: src.name, bytes: src.bytes, password, darken, textScale: keptTextScale() };
@@ -1139,7 +935,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         busy: setBusy,
         askPassword: (wrong) => askPassword(src.name, wrong, current),
       });
-      session = createSession(opened, src, frame, { editing: () => state.editing, handedOver: keepSoon });
+      session = createSession(opened, src, frame, { editing: () => state.editing, handedOver: keptChanges.update });
       if (kept && !isStill(backend, kept.kind, opened.mimeType)) throw new OpenError(NOT_RESTORED, '');
       state.rights = opened.rights;
       state.resume = { editing: !src.bytes, position, entry: entry ?? null };
@@ -1155,15 +951,16 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         e?.message ? String(e.message) : 'Something went wrong in the viewer.',
       );
     }
+    keptChanges.shown();
     if (kept) {
-      restoring = false;
       session.changes.markRestored();
       paintChrome();
     }
     busy = false;
     if (!src.path) return;
     rememberRecent(src.path);
-    if (!kept) void offerKept(src.path);
+    const mine = session;
+    if (!kept) void keptChanges.offer(src.path, () => session === mine, restore);
   }
 
   /* The document takes the place of the panel. */
@@ -1190,7 +987,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       await backToArchive(`${message}: ${detail}`);
       return;
     }
-    if (restoring) {
+    if (keptChanges.isRestoring()) {
       // The file of the user is not what is broken.
       console.warn(message, detail);
       message = NOT_RESTORED;
@@ -1220,7 +1017,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       try {
         bytes = inline ? inlineEntry(path) : (await mine.opened.doc.read(path)).bytes;
       } catch (e: any) {
-        if (session === mine) showAlert(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
+        if (session === mine) say(`${name} could not be read from ${archive.name}: ${e?.message || e?.name || 'Unknown error.'}`);
         return;
       }
       if (save) {
@@ -1229,7 +1026,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
         try {
           await platform.writeFile(target, bytes);
         } catch (e: any) {
-          showAlert(`${name} could not be saved: ${e?.message ?? e}`);
+          say(`${name} could not be saved: ${e?.message ?? e}`);
         }
         return;
       }
@@ -1237,7 +1034,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       // The archive may have gone while the engine read.
       if (session !== mine) return;
       if (!type?.capabilities?.translateHtml) {
-        showAlert(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
+        say(`${name} cannot be shown here. The ↓ beside it saves it.`, 'warn');
         return;
       }
     } finally {
@@ -1248,7 +1045,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* Back to the archive the open document came from. */
   async function openParent() {
-    if (!parents.length || !(await mayGo())) return;
+    if (!parents.length || !(await leaving.mayGo())) return;
     await backToArchive();
   }
 
@@ -1259,7 +1056,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!up) return;
     await open(up, { parents: parents.slice(0, -1), entry: up.entry });
     // It can fail too, or be overtaken.
-    if (error && session?.source() === up) showAlert(error);
+    if (error && session?.source() === up) say(error);
   }
 
   async function openPath(path: string, position: unknown = null): Promise<void> {
@@ -1303,69 +1100,18 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   /*
-    What another window needs to go on with the document: a checkpoint where it
-    has changes, else its file and the place. Null where it has to stay.
-  */
-  async function handOver(): Promise<Moved | null> {
-    const mine = session;
-    if (busy || moving || !mine) return null;
-    const focused = frame.hasFocus();
-    // It takes no input from here, so nothing is left behind.
-    moving = root.inert = true;
-    try {
-      return (await alone(() => readyToGo(mine))) ?? null;
-    } catch (e: any) {
-      moving = root.inert = false;
-      if (focused) frame.focus();
-      showAlert(`${mine.source().name} could not move to another window. ${e?.message ?? e}`);
-      return null;
-    }
-  }
-
-  async function readyToGo(mine: Session): Promise<Moved> {
-    const { name, path, bytes, origin } = mine.source();
-    const position = await mine.position();
-    // A cell that is still open has a change the page did not report yet.
-    const open = state.editing && state.rights.edit && (await mine.changes.pageHasEdits());
-    if (!isDirty() && !open) {
-      // The other window reads the file, so it has to be the one shown here.
-      const now = path && (await platform.fileOrigin(path).catch(() => null));
-      if (path && now && (!origin || sameOrigin(origin, now))) return { name, path, position };
-      if (!path && !bytes) return { name };
-      if (path) throw new Error('Its file is gone or has changed. Save a copy first.');
-      throw new Error('It has no file of its own.');
-    }
-    const id = `moved${Date.now()}`;
-    const log = (s: Snapshot | null) => s && JSON.stringify([s.content.logs, s.content.marks]);
-    try {
-      let shot = await snapshot();
-      // What was under way as the input stopped can still arrive.
-      for (let i = 0; shot && i < 5; ++i) {
-        if (!(await keepSnapshot(id, shot, Date.now()))) throw new Error('Some of its changes cannot be kept. Save it first.');
-        const now = await snapshot();
-        if (log(now) === log(shot)) return { name, kept: id };
-        shot = now;
-      }
-      throw new Error('Try again in a moment.');
-    } catch (e) {
-      await platform.discardCheckpoint(id).catch(() => {});
-      throw e;
-    }
-  }
-
-  /*
     The file was opened again. If it changed on the disk, it loads again. With
     changes here too, they stay, and a save asks for another place.
   */
   async function lookAgain() {
     const mine = session;
     const from = mine?.source();
-    if (busy || moving || !mine || !from?.path) return;
+    if (busy || leaving.isMoving() || !mine || !from?.path) return;
     const now = await platform.fileOrigin(from.path);
     if (!now || !from.origin || sameOrigin(from.origin, now)) return;
     const bytes = await platform.readFile(from.path).catch(() => null);
     if (!bytes || session !== mine || mine.source() !== from || busy) return;
-    if (!(await reopen(mine, { ...from, bytes, origin: now })) && session === mine) leaveFile(mine);
+    if (!(await reopen(mine, { ...from, bytes, origin: now })) && session === mine) saving.leaveFile(mine);
   }
 
   /* Opens `from` in the place of the document, where the reader was. False
@@ -1379,12 +1125,6 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     return true;
   }
 
-  function sayChanged(mine: Session) {
-    showAlert(`${mine.source().name} has changed since then. Save a copy to keep both.`, 'warn', [
-      ['Save a copy', () => void saveDocument(true)],
-    ]);
-  }
-
   /*
     Prints the view on screen. The engine renders it once more, with every
     part laid out and with light colours, and a print window shows it as a
@@ -1396,10 +1136,10 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     if (!mine) return;
     const { changes, opened } = mine;
     const { name, bytes: file } = mine.source();
-    showAlert(null);
+    say(null);
     let printDoc: OpenDocument | null = null;
     try {
-      const bytes = isDirty() || !file ? (await alone(() => collect(mine)))!.bytes : file.slice();
+      const bytes = isDirty() || !file ? (await saving.alone(() => collect(mine))).bytes : file.slice();
       if (changes.hasRefused()) {
         await renderAgain().catch((e) => console.warn(e));
         // else the new page says it, once it is ready
@@ -1424,7 +1164,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       const html = (await printDoc.render(view.index)).html;
       await platform.startPrint(name, withoutScripts(html));
     } catch (e: any) {
-      if (session === mine) showAlert(`${name} could not be printed: ${e?.message ?? e}`);
+      if (session === mine) say(`${name} could not be printed: ${e?.message ?? e}`);
     } finally {
       void printDoc?.close().catch(() => {});
       paintChrome();
@@ -1434,9 +1174,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   /* Renders the open document again, for a new colour scheme. */
   async function reload() {
     const mine = session;
-    if (!mine || moving) return;
+    if (!mine || leaving.isMoving()) return;
     if ((await reopen(mine, mine.source())) || session !== mine) return;
-    showAlert('The new setting applies to the next document. Save this one first to see it here.', 'warn');
+    say('The new setting applies to the next document. Save this one first to see it here.', 'warn');
   }
 
   // The landing panel.
@@ -1478,7 +1218,7 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
   }
 
   penBtn.addEventListener('click', () => setMode(!state.editing));
-  saveBtn.addEventListener('click', () => void saveDocument());
+  saveBtn.addEventListener('click', () => void saving.save());
   printBtn.addEventListener('click', () => void print());
 
   // The selection is in the frame, so the frame keeps the focus.
@@ -1520,13 +1260,13 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
 
   /* What the menu bar does with the document. */
   function menu(id: string) {
-    if (moving) return;
+    if (leaving.isMoving()) return;
     switch (id) {
       case 'save':
-        void saveDocument(false);
+        void saving.save(false);
         break;
       case 'save-as':
-        void saveDocument(true);
+        void saving.save(true);
         break;
       case 'print':
         void print();
@@ -1587,11 +1327,11 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     openPath,
     openBlank,
     restore,
-    handOver,
+    handOver: leaving.handOver,
     lookAgain,
-    kept: () => keptId,
-    mayGo,
-    stay,
+    kept: keptChanges.id,
+    mayGo: leaving.mayGo,
+    stay: leaving.stay,
     menu,
     highlight,
     pick: () => void pickAndOpen(),
@@ -1599,8 +1339,8 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
     fail: (message: string, detail: string) => setIdle(message, detail, true),
     /** Says it over the document. False where a question is there already. */
     warn(message: string) {
-      if (alertNote.querySelector('button')) return false;
-      showAlert(message, 'warn');
+      if (asks()) return false;
+      say(message, 'warn');
       return true;
     },
     /** The start screen shows again: looks for recent files and checkpoints, and
@@ -1624,14 +1364,9 @@ export function mountViewer({ root, backend, keeper, elsewhere, pane }: ViewerOp
       closePopups();
     },
     /** The changes are kept now: the document or the window goes to the back. */
-    leave: () => autosave.now(),
-    /** The window closes. The checkpoint goes too, unless it has something
-     *  that was neither saved nor discarded. */
-    async forget() {
-      if (restoring || (isDirty() && !discarded)) autosave.leave();
-      else autosave.forget();
-      await dropping;
-    },
+    leave: keptChanges.now,
+    /** The window closes. */
+    forget: () => keptChanges.closeWindow(leaving.isDiscarded()),
     dispose() {
       teardown();
       life.abort();

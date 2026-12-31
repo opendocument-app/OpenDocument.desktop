@@ -13,8 +13,9 @@
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { icon } from './icons';
+import type { Moved } from './leaving';
 import { toneOf } from './markup';
-import type { Moved, Viewer } from './viewer';
+import type { Viewer } from './viewer';
 
 /** Room for tabs and for two documents beside each other. */
 const WIDE = window.matchMedia('(min-width: 800px)');

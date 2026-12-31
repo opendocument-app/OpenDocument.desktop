@@ -24,6 +24,8 @@ export interface Source {
   entry?: string;
 }
 
+export const sameOrigin = (a: Origin | null, b: Origin | null) => a?.size === b?.size && a?.modified === b?.modified;
+
 /** The markup of a document, and the sheets it has. */
 export interface Rendered {
   html: string;
