@@ -7,7 +7,7 @@
   the window (see `styles.css`).
 */
 import { icon } from '../icons';
-import { barClass, home, panel, pill, round } from './common';
+import { barClass, home, pill, round } from './common';
 import { overview, overviewMenu, sheets } from './parts';
 import { strip } from './strip';
 
@@ -131,21 +131,25 @@ const messages = () => `<p data-viewer-alert hidden class="shrink-0 border-b bor
 <p data-viewer-stale hidden class="shrink-0 border-b border-outline-variant bg-surface-variant/40 px-4 py-2 text-xs leading-relaxed text-on-surface-variant"></p>
 <p data-viewer-cut hidden class="shrink-0 border-b border-outline-variant bg-surface-variant/40 px-4 py-2 text-xs leading-relaxed text-on-surface-variant"></p>`;
 
-/* A document that opens, or asks for its password. */
-const openingPanel = () =>
-  panel(
-    `<div data-viewer-spinner class="mr-4 h-8 w-8 shrink-0 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
-        <span data-viewer-lock hidden class="mr-4 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container">${icon('lock', 'h-5 w-5')}</span>`,
-    '',
-    `
-      <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col gap-3">
-        <input data-viewer-password-input aria-label="Password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
-        <div class="flex items-center gap-3">
-          <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
-          <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
-        </div>
-      </form>`,
-  );
+/* A document that opens, or asks for its password: in the middle of the pane,
+   and from the top where the pane is too low for it. */
+const openingPanel = () => `
+<div data-viewer-panel class="h-full overflow-y-auto">
+  <div class="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center px-5 py-8 text-center [overflow-wrap:anywhere]">
+    <div data-viewer-spinner class="h-8 w-8 shrink-0 animate-spin rounded-full border-[3px] border-outline-variant border-t-primary"></div>
+    <span data-viewer-lock hidden class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container">${icon('lock', 'h-6 w-6')}</span>
+    <h1 data-viewer-status class="mt-4 text-2xl font-semibold tracking-tight"></h1>
+    <p data-viewer-hint class="mt-1 text-sm text-on-surface-variant"></p>
+
+    <form data-viewer-password hidden class="mt-6 flex w-full max-w-sm flex-col gap-3">
+      <input data-viewer-password-input aria-label="Password" type="password" autocomplete="off" spellcheck="false" placeholder="Password" class="w-full rounded-full border border-outline-variant bg-surface px-4 py-2.5 text-sm outline-none focus:border-primary" />
+      <div class="flex items-center justify-center gap-3">
+        <button type="submit" class="rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary transition-opacity hover:opacity-90">Open</button>
+        <button data-viewer-password-cancel type="button" class="rounded-full border border-outline-variant px-5 py-2.5 text-sm font-medium transition-colors hover:bg-surface-container">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>`;
 
 /** A document. */
 export function paneMarkup() {
