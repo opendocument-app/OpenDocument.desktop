@@ -10,10 +10,6 @@
   --md-primary-container: #c7e7ff;
   --md-on-primary-container: #001e2f;
 
-  --md-secondary: #4f616e;
-  --md-secondary-container: #d2e5f5;
-  --md-on-secondary-container: #0b1d29;
-
   --md-surface: #fcfcff;
   --md-on-surface: #191c1e;
   --md-surface-variant: #dde3ea;
@@ -41,10 +37,6 @@
     --md-primary-container: #004c6d;
     --md-on-primary-container: #c7e7ff;
 
-    --md-secondary: #b6c9d8;
-    --md-secondary-container: #384955;
-    --md-on-secondary-container: #d2e5f5;
-
     --md-surface: #191c1e;
     --md-on-surface: #e2e2e5;
     --md-surface-variant: #41484d;
@@ -64,10 +56,6 @@
   --color-primary-container: var(--md-primary-container);
   --color-on-primary-container: var(--md-on-primary-container);
 
-  --color-secondary: var(--md-secondary);
-  --color-secondary-container: var(--md-secondary-container);
-  --color-on-secondary-container: var(--md-on-secondary-container);
-
   --color-surface: var(--md-surface);
   --color-on-surface: var(--md-on-surface);
   --color-surface-variant: var(--md-surface-variant);
@@ -85,8 +73,6 @@
   /* No webfont. The app makes no network request. */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
     Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
-    monospace;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -158,17 +144,15 @@ body {
 [data-pane='away'] > [data-pane-main] {
   visibility: hidden;
 }
-/* A half too narrow for the overview beside its page: over that half only. */
 #app[data-split] [data-pane-main] {
   position: relative;
+  border-top: 2px solid transparent;
 }
+/* A half too narrow for the overview beside its page: over that half only. */
 #app[data-split] :not([data-beside]) > [data-viewer-overview] {
   position: absolute;
 }
 /* The half the toolbar acts on. */
-#app[data-split] [data-pane-main] {
-  border-top: 2px solid transparent;
-}
 #app[data-split] [data-active] > [data-pane-main] {
   border-top-color: var(--md-primary);
 }

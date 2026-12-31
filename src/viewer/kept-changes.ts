@@ -34,12 +34,15 @@ export interface KeptChangesHost {
   saveCopy(): void;
 }
 
-/** When a checkpoint was made, for the user to read. */
-export function timeOf(time: number) {
+/* When a checkpoint was made, for the user to read. */
+function timeOf(time: number) {
   const day = new Date(time);
   const today = day.toDateString() === new Date().toDateString();
   return day.toLocaleString(undefined, { timeStyle: 'short', ...(today ? {} : { dateStyle: 'medium' }) });
 }
+
+/** Says that there is one. */
+export const keptMessage = ({ time }: Checkpoint) => `Unsaved changes from ${timeOf(time)} were kept.`;
 
 export function createKeptChanges({ files, keeper, isDirty, isBusy, snapshot, say, saveCopy }: KeptChangesHost) {
   /** The checkpoint that this document is, from the start of its restore. */
@@ -141,7 +144,7 @@ export function createKeptChanges({ files, keeper, isDirty, isBusy, snapshot, sa
     async offer(path: string, stays: () => boolean, restore: (kept: Checkpoint) => void) {
       const kept = (await files.checkpoints().catch(() => [])).find((c) => c.path === path);
       if (!kept || !stays() || isDirty()) return;
-      say(`Unsaved changes from ${timeOf(kept.time)} were kept.`, 'warn', [
+      say(keptMessage(kept), 'warn', [
         ['Restore', () => restore(kept)],
         [
           'Discard',

@@ -5,7 +5,8 @@
   pressed, so a sheet that a search or a link turned to is pressed too. A csv
   has one sheet and no tab.
 */
-import { controlsOf, keepFocus, placeAcross } from './controls';
+import { controlsOf, keepFocus, onPressOutside, placeAcross } from './controls';
+import { element } from './elements';
 
 export interface SheetTabsHost {
   turnTo(index: number): void;
@@ -26,6 +27,8 @@ export interface SheetTabsState {
   changeable: boolean;
 }
 
+const NO_SHEETS: SheetTabsState = { names: [], current: 0, changeable: false };
+
 export function createSheetTabs(root: HTMLElement, signal: AbortSignal, host: SheetTabsHost) {
   const { find, all } = controlsOf(root);
   const bar = find('sheets');
@@ -36,11 +39,11 @@ export function createSheetTabs(root: HTMLElement, signal: AbortSignal, host: Sh
   const moveBtns = all<HTMLButtonElement>('sheet-move');
   const deleteBtn = find<HTMLButtonElement>('sheet-delete');
 
-  let state: SheetTabsState = { names: [], current: 0, changeable: false };
+  let state = NO_SHEETS;
 
   /** Null for a document without sheets. */
   function paint(next: SheetTabsState | null) {
-    state = next ?? { names: [], current: 0, changeable: false };
+    state = next ?? NO_SHEETS;
     const { names, current, changeable } = state;
     bar.hidden = !(next && (names.length > 1 || changeable));
     newBtn.hidden = moreBtn.hidden = !changeable;
@@ -55,12 +58,11 @@ export function createSheetTabs(root: HTMLElement, signal: AbortSignal, host: Sh
   }
 
   function tabFor(index: number) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
+    const tab = element(
+      'button',
+      'shrink-0 rounded-md border border-transparent px-2.5 py-0.5 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface aria-selected:border-outline-variant aria-selected:bg-surface aria-selected:text-on-surface',
+    );
     tab.setAttribute('role', 'tab');
-    tab.textContent = state.names[index];
-    tab.className =
-      'shrink-0 rounded-md border border-transparent px-2.5 py-0.5 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface aria-selected:border-outline-variant aria-selected:bg-surface aria-selected:text-on-surface';
     keepFocus(tab);
     tab.addEventListener('click', () => host.turnTo(index));
     // A long press on a touch screen comes as this too.
@@ -123,10 +125,7 @@ export function createSheetTabs(root: HTMLElement, signal: AbortSignal, host: Sh
     closeAfter(e);
     host.remove();
   });
-  document.addEventListener('mousedown', (e) => {
-    const target = e.target as Node;
-    if (!menu.contains(target) && !moreBtn.contains(target)) closeMenu();
-  }, { signal });
+  onPressOutside(() => [menu, moreBtn], closeMenu, signal);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || menu.hidden) return;
     closeMenu();

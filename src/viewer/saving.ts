@@ -4,13 +4,13 @@
 */
 import { errorText } from '../errors';
 import type { Recalculation } from '../core/backend';
+import { baseName, extensionOf } from '../file-names';
 import type { Say } from './alert';
 import type { Collected } from './changes';
-import { extensionOf } from './open-document';
 import { sameStamp, type Session } from './session';
 
 export interface SavingHost {
-  files: Pick<typeof import('../platform'), 'baseName' | 'fileStamp' | 'pickSaveTarget' | 'writeFile'>;
+  files: Pick<typeof import('../platform'), 'fileStamp' | 'pickSaveTarget' | 'writeFile'>;
   session(): Session | null;
   /** The document takes changes, so there can be something to save. */
   canSave(): boolean;
@@ -57,7 +57,7 @@ export function createSaving(host: SavingHost) {
       picked = await files.pickSaveTarget(path ?? name, extensionOf(name));
       if (!picked || !isCurrent(mine)) return false;
       if (await host.isOpenElsewhere(picked)) {
-        say(`${files.baseName(picked)} is open too. Close it first, or pick another name.`);
+        say(`${baseName(picked)} is open too. Close it first, or pick another name.`);
         return false;
       }
     }
@@ -79,7 +79,7 @@ export function createSaving(host: SavingHost) {
       const { bytes, recalc, written } = await host.collect(mine);
       await files.writeFile(target, bytes);
       if (!isCurrent(mine)) return false;
-      mine.savedAs(bytes, files.baseName(target), target);
+      mine.savedAs(bytes, baseName(target), target);
       written();
       host.written(mine, target);
       const now = await files.fileStamp(target);

@@ -4,6 +4,7 @@
 */
 import { errorName, errorText } from '../errors';
 import type { Backend, OpenDocument, OpenOptions } from '../core/backend';
+import { extensionOf } from '../file-names';
 import type { PartKind } from './parts';
 
 /*
@@ -90,11 +91,6 @@ export function openErrorOf(e: unknown, name: string) {
     default:
       return new OpenError(`${name} could not be opened`, errorText(e));
   }
-}
-
-export function extensionOf(name: string) {
-  const dot = name.lastIndexOf('.');
-  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
 }
 
 type TypeInfo = ReturnType<Backend['fileTypes']>[number];
@@ -203,7 +199,7 @@ export async function openDocument(
     if (password !== null && doc.fileType !== info?.fileType) {
       info = typeInfo(engine, doc.fileType);
       options = optionsFor(engine, info, request);
-      void doc.close().catch(() => {});
+      doc.close();
       doc = await engine.open(bytes!.slice(), options);
       await doc.decrypt(password);
     }
@@ -225,7 +221,7 @@ export async function openDocument(
       rights,
     };
   } catch (e) {
-    void doc?.close().catch(() => {});
+    doc?.close();
     throw e;
   }
 }

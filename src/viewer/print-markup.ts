@@ -31,7 +31,7 @@ export async function printMarkup(engine: Backend, bytes: Uint8Array, { name, pa
     const view = parts.find((v) => v.name === sheet) ?? whole;
     return withoutScripts((await doc.render(view.index)).html);
   } finally {
-    void doc.close().catch(() => {});
+    doc.close();
   }
 }
 

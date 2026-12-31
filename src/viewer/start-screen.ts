@@ -4,11 +4,13 @@
   without a document.
 */
 import type { Backend } from '../core/backend';
+import { dirName, extensionOf } from '../file-names';
 import * as platform from '../platform';
 import { clearRecents, forgetRecent, recentFiles, type Recent } from '../recents';
 import { choiceButton } from './alert';
 import { controlsOf } from './controls';
-import { timeOf } from './kept-changes';
+import { element } from './elements';
+import { keptMessage } from './kept-changes';
 import { toneOf } from './markup/formats';
 import { recentItem, startMarkup } from './markup/start';
 
@@ -58,11 +60,10 @@ export function mountStartScreen(root: HTMLElement, engine: Backend, host: Start
     const row = holder.content.firstElementChild as HTMLElement;
     const { find } = controlsOf(row);
     const badge = find('recent-badge');
-    const dot = name.lastIndexOf('.');
-    badge.textContent = dot < 0 ? '' : name.slice(dot + 1, dot + 5);
+    badge.textContent = extensionOf(name).slice(0, 4);
     badge.classList.add(toneOf(name));
     find('recent-name').textContent = name;
-    find('recent-path').textContent = platform.dirName(path);
+    find('recent-path').textContent = dirName(path);
     row.title = path;
     find('recent-open').addEventListener('click', () => void host.openFile(path));
     find('recent-forget').addEventListener('click', () => {
@@ -79,17 +80,13 @@ export function mountStartScreen(root: HTMLElement, engine: Backend, host: Start
   }
 
   function keptRow(kept: platform.Checkpoint) {
-    const row = document.createElement('li');
-    row.className = 'flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm';
+    const row = element('li', 'flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm');
     row.title = kept.path ?? '';
-    const text = document.createElement('span');
-    text.className = 'min-w-0 flex-1 basis-56';
-    const name = document.createElement('span');
-    name.className = 'block truncate font-medium';
+    const text = element('span', 'min-w-0 flex-1 basis-56');
+    const name = element('span', 'block truncate font-medium');
     name.textContent = kept.name;
-    const when = document.createElement('span');
-    when.className = 'block text-xs text-on-surface-variant';
-    when.textContent = `Unsaved changes from ${timeOf(kept.time)} were kept.`;
+    const when = element('span', 'block text-xs text-on-surface-variant');
+    when.textContent = keptMessage(kept);
     text.append(name, when);
     row.append(
       text,

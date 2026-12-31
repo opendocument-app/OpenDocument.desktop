@@ -134,8 +134,6 @@ export function createAutosave<T>(host: AutosaveHost<T>) {
     },
     /** The open document is this checkpoint, held already. */
     adopt: (id: string, free: () => void) => void own(id, free),
-    /** Whether there are changes that no checkpoint has. */
-    pending: () => since !== 0 || running,
     opened() {
       told = false;
       rest = 0;

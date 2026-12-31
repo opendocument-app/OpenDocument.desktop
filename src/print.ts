@@ -16,12 +16,14 @@ interface PrintJob {
 const job = await invoke<PrintJob | null>('take_print');
 if (job) {
   document.open();
+  // With its images, also those in a drawing or a background. The window forgets
+  // its listeners as the document opens.
+  const loaded = new Promise((resolve) => window.addEventListener('load', resolve, { once: true }));
   document.write(job.html);
   document.close();
   document.title = job.title;
   await getCurrentWindow().setTitle(`Print — ${job.title}`);
-  // Images and fonts are inline, but they decode after the parse.
+  await loaded;
   await document.fonts.ready;
-  await new Promise((resolve) => setTimeout(resolve, 300));
   window.print();
 }

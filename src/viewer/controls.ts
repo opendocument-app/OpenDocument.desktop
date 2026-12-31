@@ -1,5 +1,6 @@
 /*
-  The controls in the markup of a pane, by their `data-viewer-*` attribute.
+  The controls in the markup of a pane, by their `data-viewer-*` attribute, and
+  how they and their popups behave.
 */
 
 export function controlsOf(root: HTMLElement) {
@@ -20,6 +21,13 @@ export function controlsOf(root: HTMLElement) {
     the document. */
 export function keepFocus(...controls: HTMLElement[]) {
   for (const control of controls) control.addEventListener('mousedown', (e) => e.preventDefault());
+}
+
+/** `outside` hears of a press on none of `parts`. */
+export function onPressOutside(parts: () => HTMLElement[], outside: () => void, signal?: AbortSignal) {
+  document.addEventListener('mousedown', ({ target }) => {
+    if (!parts().some((part) => part.contains(target as Node))) outside();
+  }, { signal });
 }
 
 /** Puts an open popup at `left`, or as near to it as the window has room. */

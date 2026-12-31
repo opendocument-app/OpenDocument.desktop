@@ -4,6 +4,7 @@
   dragged out of the bar becomes a window.
 */
 import { closeButton, element, iconButton, unsavedDot } from './elements';
+import { pressedLook, round } from './markup/common';
 import { toneOf } from './markup/formats';
 
 /** The least width of a tab. */
@@ -43,9 +44,6 @@ export interface TabBarHost<T extends TabDocument> {
   add(): void;
 }
 
-const ROUND =
-  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-outline transition-colors hover:bg-surface aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary';
-
 export function createTabBar<T extends TabDocument>(host: TabBarHost<T>) {
   const bar = element('div', 'flex min-w-0 flex-1 items-center justify-end gap-1');
   const tabs = element('div', 'flex min-w-0 flex-1 items-center gap-1 overflow-hidden');
@@ -57,8 +55,8 @@ export function createTabBar<T extends TabDocument>(host: TabBarHost<T>) {
   );
   count.title = 'Open documents';
   count.setAttribute('aria-haspopup', 'dialog');
-  const splitBtn = iconButton('split', 'Side by side', ROUND);
-  const addBtn = iconButton('plus', 'Open another file', ROUND);
+  const splitBtn = iconButton('split', 'Side by side', `${round} ${pressedLook}`);
+  const addBtn = iconButton('plus', 'Open another file', round);
   // Room to drag the window by, however many tabs there are.
   const grab = element('span', 'w-8 shrink-0 self-stretch');
   bar.append(tabs, grab, count, splitBtn, addBtn);

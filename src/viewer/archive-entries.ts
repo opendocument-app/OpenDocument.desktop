@@ -4,8 +4,9 @@
 */
 import type { Backend } from '../core/backend';
 import { errorText } from '../errors';
+import { extensionOf } from '../file-names';
 import type { Say } from './alert';
-import { detectType, extensionOf } from './open-document';
+import { detectType } from './open-document';
 import type { Session, Source } from './session';
 
 export interface ArchiveHost {

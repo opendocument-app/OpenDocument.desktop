@@ -89,7 +89,6 @@ export function createSearch(root: HTMLElement, page: Page) {
       if (!on) close();
       else if (!strip.hidden && input.value) start();
     },
-    isOffered: () => offered,
     isOpen: () => !strip.hidden,
     open,
     close,

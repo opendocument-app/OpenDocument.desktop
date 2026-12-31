@@ -4,7 +4,7 @@
   reader picks is kept for every text document.
 */
 import { preference } from '../preferences';
-import { controlsOf, placeAcross } from './controls';
+import { controlsOf, onPressOutside, placeAcross } from './controls';
 
 const STEPS = [0.75, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, 3];
 
@@ -72,10 +72,7 @@ export function createTextScale(root: HTMLElement, signal: AbortSignal, apply: (
 
   // A press outside closes it, and so do Escape, a scroll and a new window size.
   // A press in the document is the viewer's to report.
-  document.addEventListener('mousedown', (e) => {
-    const target = e.target as Node;
-    if (!popup.hidden && !popup.contains(target) && !openBtn.contains(target)) close();
-  }, { signal });
+  onPressOutside(() => [popup, openBtn], close, signal);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || popup.hidden) return;
     close();

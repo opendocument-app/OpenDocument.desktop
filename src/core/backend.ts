@@ -80,8 +80,10 @@ export interface OpenDocument {
   /** Applies the operation log of the rendered page, a JSON string. */
   edit(operations: string): Promise<void>;
   recalculate(): Promise<Recalculation>;
-  save(password?: string): Promise<Uint8Array>;
+  /** The file with its edits, encrypted where there is a password. */
+  save(password: string | null): Promise<Uint8Array>;
   /** The pdf with the marks of the rendered page, a JSON string. */
   annotate(annotations: string): Promise<Uint8Array>;
-  close(): Promise<void>;
+  /** Nobody waits for it, and an engine that stopped has closed it already. */
+  close(): void;
 }

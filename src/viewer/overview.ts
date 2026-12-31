@@ -8,6 +8,8 @@
   so there is no second renderer. Only the parts near the visible ones have a
   picture. A part without one shows its number on a blank sheet.
 */
+import { controlsOf, onPressOutside, placeAcross } from './controls';
+import { element } from './elements';
 
 export interface Part {
   /** Tells this part from the others, and stays with it through a move. */
@@ -60,16 +62,12 @@ interface Card {
 
 /** `signal` ends what it hears outside of the root. */
 export function createOverview(root: HTMLElement, signal: AbortSignal, host: OverviewHost) {
-  const need = <T extends HTMLElement = HTMLElement>(name: string) => {
-    const el = root.querySelector<T>(`[data-viewer-${name}]`);
-    if (!el) throw new Error(`no overview element: ${name}`);
-    return el;
-  };
-  const panel = need('overview');
-  const list = need('overview-list');
-  const menu = need('overview-menu');
-  const closeBtn = need<HTMLButtonElement>('overview-close');
-  const acts = [...root.querySelectorAll<HTMLButtonElement>('[data-viewer-part]')];
+  const { find, all } = controlsOf(root);
+  const panel = find('overview');
+  const list = find('overview-list');
+  const menu = find('overview-menu');
+  const closeBtn = find<HTMLButtonElement>('overview-close');
+  const acts = all<HTMLButtonElement>('part');
 
   let cards: Card[] = [];
   let current = 0;
@@ -127,11 +125,10 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
 
   /* The old picture stays until the new one is there. */
   function show(card: Card, html: string) {
-    const frame = document.createElement('iframe');
+    const frame = element('iframe', 'pointer-events-none absolute left-1/2 top-1/2 max-w-none border-0 opacity-0');
     frame.setAttribute('sandbox', '');
     frame.tabIndex = -1;
     frame.setAttribute('aria-hidden', 'true');
-    frame.className = 'pointer-events-none absolute left-1/2 top-1/2 max-w-none border-0 opacity-0';
     const old = card.frame;
     card.frame = frame;
     card.html = html;
@@ -161,30 +158,30 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
   }
 
   function make(part: Part): Card {
-    const item = document.createElement('li');
-    const open = document.createElement('button');
-    open.type = 'button';
-    const number = document.createElement('span');
+    const item = element('li', 'group relative');
+    const open = element('button');
+    const number = element('span');
     let paper: HTMLElement | null = null;
     if (part.name === undefined) {
-      item.className = 'group relative';
       open.className =
         'block w-full select-none rounded-lg p-1.5 text-center outline-offset-0 transition-colors hover:bg-surface aria-[current=true]:bg-surface [-webkit-touch-callout:none]';
-      paper = document.createElement('span');
-      paper.className =
-        'relative block w-full overflow-hidden rounded-[3px] bg-white shadow-sm ring-1 ring-outline-variant group-has-[[aria-current=true]]:ring-2 group-has-[[aria-current=true]]:ring-primary';
+      paper = element(
+        'span',
+        'relative block w-full overflow-hidden rounded-[3px] bg-white shadow-sm ring-1 ring-outline-variant group-has-[[aria-current=true]]:ring-2 group-has-[[aria-current=true]]:ring-primary',
+      );
       number.className = 'mt-1 block text-xs tabular-nums text-on-surface-variant';
       open.append(paper, number);
     } else {
-      item.className = 'group relative col-span-full';
+      item.classList.add('col-span-full');
       open.className =
         'block w-full select-none truncate rounded-lg px-3 py-3 pr-10 text-left text-sm transition-colors hover:bg-surface aria-[current=true]:bg-surface aria-[current=true]:font-semibold';
       open.append(number);
     }
-    const more = document.createElement('button');
-    more.type = 'button';
+    const more = element(
+      'button',
+      `absolute right-2.5 flex h-7 w-7 items-center justify-center rounded-full border border-outline-variant bg-surface text-on-surface shadow-sm ${part.name === undefined ? 'top-2.5' : 'top-1/2 -translate-y-1/2'}`,
+    );
     more.setAttribute('aria-haspopup', 'menu');
-    more.className = `absolute right-2.5 flex h-7 w-7 items-center justify-center rounded-full border border-outline-variant bg-surface text-on-surface shadow-sm ${part.name === undefined ? 'top-2.5' : 'top-1/2 -translate-y-1/2'}`;
     more.innerHTML =
       '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
     item.append(open, more);
@@ -271,7 +268,7 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
     const at = from.getBoundingClientRect();
     const below = at.bottom + 4 + menu.offsetHeight < window.innerHeight;
     menu.style.top = `${below ? at.bottom + 4 : Math.max(8, at.top - 4 - menu.offsetHeight)}px`;
-    menu.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+    placeAcross(menu, at.left);
     if (byKey) menu.querySelector<HTMLButtonElement>('button:enabled:not([hidden])')?.focus();
   }
 
@@ -303,8 +300,7 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
     const start = () => {
       const from = cards.indexOf(card);
       if (from < 0) return stop();
-      const line = document.createElement('span');
-      line.className = 'pointer-events-none absolute z-10 rounded-full bg-primary';
+      const line = element('span', 'pointer-events-none absolute z-10 rounded-full bg-primary');
       list.append(line);
       drag = { from, gap: from, pointer: pointerId, line };
       card.item.classList.add('opacity-50');
@@ -441,10 +437,6 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
   }
 
   closeBtn.addEventListener('click', () => close());
-  const pressed = (e: MouseEvent) => {
-    const target = e.target as Element;
-    if (!menu.hidden && !menu.contains(target) && !cards.some((c) => c.more.contains(target))) showMenu(-1);
-  };
   const keyed = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || panel.hidden) return;
     if (!menu.hidden) {
@@ -455,7 +447,7 @@ export function createOverview(root: HTMLElement, signal: AbortSignal, host: Ove
       close();
     }
   };
-  document.addEventListener('mousedown', pressed, { signal });
+  onPressOutside(() => [menu, ...cards.map((c) => c.more)], () => showMenu(-1), signal);
   document.addEventListener('keydown', keyed, { signal });
   list.addEventListener('scroll', () => showMenu(-1), { passive: true });
 

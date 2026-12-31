@@ -5,6 +5,8 @@
   on macOS the system puts its own there.
 */
 import * as platform from '../platform';
+import { keepFocus } from './controls';
+import { element } from './elements';
 import { icon } from './icons';
 
 const LABELS = { minimize: 'Minimize', maximize: 'Maximize', close: 'Close window' };
@@ -77,11 +79,10 @@ export function startTitleBar(app: HTMLElement) {
   /* A press leaves the focus where it is, so Copy in the menu is still for the
      document. */
   function button(label: string, html: string, act: (button: HTMLButtonElement) => void) {
-    const el = document.createElement('button');
-    el.type = 'button';
+    const el = element('button');
     el.title = el.ariaLabel = label;
     el.innerHTML = html;
-    el.addEventListener('mousedown', (e) => e.preventDefault());
+    keepFocus(el);
     el.addEventListener('click', () => act(el));
     return el;
   }
