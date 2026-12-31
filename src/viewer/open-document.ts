@@ -203,7 +203,7 @@ export async function openDocument(
     if (password !== null && doc.fileType !== info?.fileType) {
       info = typeInfo(engine, doc.fileType);
       options = optionsFor(engine, info, request);
-      void doc.close();
+      void doc.close().catch(() => {});
       doc = await engine.open(bytes!.slice(), options);
       await doc.decrypt(password);
     }
