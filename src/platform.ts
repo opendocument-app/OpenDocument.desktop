@@ -10,6 +10,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { message, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
+import { baseName } from './file-names';
+
 export async function readFile(path: string): Promise<Uint8Array> {
   const buffer = await invoke<ArrayBuffer>('read_file', { path });
   return new Uint8Array(buffer);
@@ -78,15 +80,6 @@ export function freeCheckpoint(id: string) {
   return invoke<void>('free_checkpoint', { id });
 }
 
-export function baseName(path: string) {
-  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) || path;
-}
-
-export function dirName(path: string) {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return cut > 0 ? path.slice(0, cut) : '';
-}
-
 export async function pickFiles(extensions: string[]): Promise<string[]> {
   const picked = await openDialog({
     multiple: true,
@@ -133,13 +126,7 @@ export function onCloseRequested(allow: () => Promise<boolean>) {
   });
 }
 
-/** The window goes to the background. */
-export function onLeave(handler: () => void) {
-  return getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-    if (!focused) handler();
-  });
-}
-
+/** The window comes to the front, or goes from it. */
 export function onFocus(handler: (focused: boolean) => void) {
   return getCurrentWindow().onFocusChanged(({ payload }) => handler(payload));
 }

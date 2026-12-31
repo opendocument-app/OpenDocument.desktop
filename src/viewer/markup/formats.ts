@@ -1,6 +1,7 @@
 /*
   The types of documents: what can be made new, and the colour of each.
 */
+import { extensionOf } from '../../file-names';
 
 /*
   The new documents of the start screen, by type, as on the web app
@@ -57,7 +58,7 @@ export const ink: Record<Kind, string> = {
 
 /* The colour of a file by its kind, as the tiles show it. */
 export function toneOf(name: string) {
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const ext = extensionOf(name);
   if (/^(ods|ots|fods|xlsx|xlsm|xltx|xltm|xls|xlt|csv|numbers)$/.test(ext)) return ink.sheet;
   if (/^(odp|otp|fodp|pptx|pptm|potx|potm|ppsx|ppsm|ppt|pot|pps|key)$/.test(ext)) return ink.slide;
   if (ext === 'pdf') return 'text-brand-pdf';

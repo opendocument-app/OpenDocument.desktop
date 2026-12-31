@@ -9,7 +9,6 @@ export const ICONS = {
   pencil: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5Z',
   save: 'M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2ZM17 21v-8H7v8M7 3v5h8',
   printer: 'M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6v-8Z',
-  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
   close: 'M18 6 6 18M6 6l12 12',
   menu: 'M4 6h16M4 12h16M4 18h16',
   chevron: 'm6 9 6 6 6-6',
@@ -51,9 +50,9 @@ export const ICONS = {
   /* Sign here: the cross, the line, and the pen on it. Not a scribble, which
      is Draw's. */
   signature: 'M3 21h18M4 11l4 4M8 11l-4 4M12 17l1-3 6.5-6.5a1.4 1.4 0 0 1 2 2L15 16l-3 1Z',
-  // The pages of a pdf: the group, one turned, one added, one taken out.
   // The overview: pages in rows.
   pages: 'M4 4h6v7H4zM14 4h6v7h-6zM4 14h6v7H4zM14 14h6v7h-6z',
+  // The pages of a pdf: one turned, one added, one taken out.
   pageRotate: 'M4 10h10v11H4zM10 4h5a5 5 0 0 1 5 5v3M17 9.5l3 3 3-3',
   pageAdd: 'M13 21H5V3h8l4 4v4M13 3v4h4M18 15v6M15 18h6',
   pageDelete: 'M13 21H5V3h8l4 4v4M13 3v4h4M16 16l5 5M21 16l-5 5',

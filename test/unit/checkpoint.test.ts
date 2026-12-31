@@ -14,7 +14,7 @@ function engineWith(doc: object = {}) {
     edit: async () => {},
     save: vi.fn(async () => BYTES),
     isPasswordEncrypted: async () => true,
-    close: async () => {},
+    close: () => {},
     ...doc,
   };
   const stop = vi.fn();
@@ -42,11 +42,4 @@ test('says where changes are missing that the user does not know of', async () =
   expect(await makeCheckpoint(engineWith(refuses).engine, source)).toMatchObject({ whole: false });
   // The engine of the page refused them too, so the user was told.
   expect(await makeCheckpoint(engineWith(refuses).engine, { ...source, applied: 1 })).toMatchObject({ whole: true });
-});
-
-test('an engine that stops while the copies close fails nothing', async () => {
-  const { engine } = engineWith({ close: () => Promise.reject(new Error('Closed')) });
-  await makeCheckpoint(engine, { ...source, password: 'secret' });
-  // Vitest fails the run for a rejection that nobody hears.
-  await new Promise((resolve) => setTimeout(resolve, 20));
 });

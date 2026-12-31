@@ -111,14 +111,14 @@ export function createSession(
         for (const log of logs) await applyLog(copy, log);
         return copy;
       } catch (e) {
-        void copy.close().catch(() => {});
+        copy.close();
         throw e;
       }
     },
 
     close() {
       closed = true;
-      void doc.close().catch(() => {});
+      doc.close();
     },
   };
 }

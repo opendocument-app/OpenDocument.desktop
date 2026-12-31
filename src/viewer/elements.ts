@@ -1,9 +1,10 @@
 /*
-  Elements that the tab bar and the list of the open documents are made of.
+  Elements that the code makes, where no markup has them.
 */
 import { icon } from './icons';
 
-export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string) {
+/** A button is one that submits nothing. */
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '') {
   const el = document.createElement(tag);
   el.className = className;
   if (el instanceof HTMLButtonElement) el.type = 'button';

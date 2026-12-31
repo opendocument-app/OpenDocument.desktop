@@ -2,6 +2,7 @@
   The list of the open documents: a popup under the button in the bar with
   their number, for a window without room for all the tabs.
 */
+import { onPressOutside, placeAcross } from './controls';
 import { closeButton, element, unsavedDot } from './elements';
 import { icon } from './icons';
 import { toneOf } from './markup/formats';
@@ -80,7 +81,7 @@ export function createDocumentList<T extends TabDocument>(opener: HTMLElement, h
     list.replaceChildren(title, ...rows.map((doc) => rowOf(doc, active)), add);
     const box = opener.getBoundingClientRect();
     list.style.top = `${box.bottom + 6}px`;
-    list.style.left = `${Math.max(8, Math.min(box.right - list.offsetWidth, window.innerWidth - list.offsetWidth - 8))}px`;
+    placeAcross(list, box.right - list.offsetWidth);
     list.querySelector('button')?.focus();
   }
 
@@ -92,10 +93,7 @@ export function createDocumentList<T extends TabDocument>(opener: HTMLElement, h
   }
 
   opener.addEventListener('click', () => (list.hidden ? open() : close()));
-  document.addEventListener('mousedown', (e) => {
-    const target = e.target as Node;
-    if (!list.hidden && !list.contains(target) && !opener.contains(target)) close();
-  });
+  onPressOutside(() => [list, opener], close);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !list.hidden) close();
   });

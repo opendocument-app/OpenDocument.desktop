@@ -10,6 +10,7 @@
   come here, a tab dragged out becomes a window, and a file that another window
   has open shows there.
 */
+import { baseName } from '../file-names';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { createDocumentList } from './document-list';
@@ -346,7 +347,7 @@ export function startShell({ stage, start, mount }: ShellOptions) {
   }
 
   function openFile(path: string, position: platform.Moved['position'] = null) {
-    return open((v) => v.openPath(path, position), platform.baseName(path), path);
+    return open((v) => v.openPath(path, position), baseName(path), path);
   }
 
   /* A new document of the type that the name states. */
@@ -429,8 +430,8 @@ export function startShell({ stage, start, mount }: ShellOptions) {
     }
     return goes;
   });
-  void platform.onLeave(() => {
-    for (const doc of docs) doc.viewer.leave();
+  void platform.onFocus((focused) => {
+    if (!focused) for (const doc of docs) doc.viewer.leave();
   });
 
   WIDE.addEventListener('change', paint);

@@ -151,7 +151,7 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   }
 
   function dropPictures() {
-    void pictures?.doc.close().catch(() => {});
+    pictures?.doc.close();
     pictures = null;
   }
 
@@ -161,11 +161,11 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     if (!doc) return;
     try {
       const { parts: views } = await viewsOf(doc);
-      if (mine !== paints) return void doc.close().catch(() => {});
+      if (mine !== paints) return doc.close();
       dropPictures();
       pictures = { doc, views };
     } catch (e) {
-      void doc.close().catch(() => {});
+      doc.close();
       throw e;
     }
   }
@@ -274,7 +274,7 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     else if (partKind === 'sheet') page.call('editing.removeSheet', { sheet: at });
     else if (await page.ask('annotation.removePage', at)) {
       // Which one went is not always plain to see.
-      host.say(`Page ${String(at + 1)} was deleted. Undo brings it back.`);
+      host.say(`Page ${at + 1} was deleted. Undo brings it back.`);
     }
   }
 

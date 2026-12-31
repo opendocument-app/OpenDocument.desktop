@@ -1,7 +1,7 @@
 /*
   The files opened last, for the start screen.
 */
-import { baseName } from './platform';
+import { baseName } from './file-names';
 import { preference } from './preferences';
 
 export interface Recent {

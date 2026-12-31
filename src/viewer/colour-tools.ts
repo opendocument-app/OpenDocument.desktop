@@ -9,7 +9,8 @@
   browser's picker in the input.
 */
 import { preference } from '../preferences';
-import { controlsOf, keepFocus, placeAcross } from './controls';
+import { controlsOf, keepFocus, onPressOutside, placeAcross } from './controls';
+import { element } from './elements';
 import type { SelectionStyle } from './page';
 
 /*
@@ -175,18 +176,15 @@ export function createColourTools(root: HTMLElement, signal: AbortSignal, host: 
   const plain = (hex: string) => ({ hex, name: hex });
 
   function section(title: string, colours: { hex: string; name: string }[]) {
-    const box = document.createElement('div');
+    const box = element('div');
     box.dataset.paletteSection = title;
-    const heading = document.createElement('p');
+    const heading = element('p', 'mb-1.5 text-xs text-on-surface-variant');
     heading.textContent = title;
-    heading.className = 'mb-1.5 text-xs text-on-surface-variant';
-    const grid = document.createElement('div');
-    grid.className = 'mb-3 grid grid-cols-8 gap-1';
+    const grid = element('div', 'mb-3 grid grid-cols-8 gap-1');
     for (const { hex, name } of colours) {
       const swatch = button('h-7 w-7 rounded-full border border-outline-variant', () => pick(hex));
       swatch.style.background = hex;
-      swatch.title = name;
-      swatch.setAttribute('aria-label', name);
+      swatch.title = swatch.ariaLabel = name;
       grid.append(swatch);
     }
     box.append(heading, grid);
@@ -203,9 +201,7 @@ export function createColourTools(root: HTMLElement, signal: AbortSignal, host: 
   }
 
   function button(className: string, press: () => void) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = className;
+    const b = element('button', className);
     keepFocus(b);
     b.addEventListener('click', press);
     return b;
@@ -236,10 +232,7 @@ export function createColourTools(root: HTMLElement, signal: AbortSignal, host: 
   }
   for (const b of arrows) b.addEventListener('click', (e) => toggle(toolOf(b), b, e.detail === 0));
 
-  document.addEventListener('mousedown', (e) => {
-    const target = e.target as Node;
-    if (!palette.contains(target) && ![textBtn, ...arrows].some((b) => b.contains(target))) close();
-  }, { signal });
+  onPressOutside(() => [palette, textBtn, ...arrows], close, signal);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') close();
   }, { signal });

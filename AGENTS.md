@@ -19,7 +19,7 @@ src/core/wasm-*.ts         the Backend over the WebAssembly core, in a Web Worke
 src/viewer/shell.ts        one window: its documents, side by side, what comes and goes, the menu
 src/viewer/tab-bar.ts      the tabs in the bar, and a tab that is dragged out
 src/viewer/document-list.ts the list of the open documents, where the tabs have no room
-src/viewer/elements.ts     the small elements these two are made of
+src/viewer/elements.ts     elements that the code makes, where no markup has them
 src/viewer/markup/         the markup of the start screen, of a document, of the edit strip
 src/viewer/viewer.ts       the pane of a document: its controls and messages, and what they do
 src/viewer/start-screen.ts the pane without a document: new ones, recent files, checkpoints
@@ -49,7 +49,7 @@ src/viewer/views.ts        the views of a document: the whole, and its sheets, s
 src/viewer/print-markup.ts renders a document for the print window
 src/viewer/text-scale.ts   the size of the text for reading
 src/viewer/picture.ts      a picked picture, made ready for the engine
-src/viewer/controls.ts     finds the controls of a pane, and places popups
+src/viewer/controls.ts     finds the controls of a pane, places popups, hears a press outside
 src/viewer/alert.ts        the message under the bar of a document
 src/viewer/saving.ts       writes a document to its file, unless another program changed that
 src/viewer/kept-changes.ts the checkpoints of a document: kept, restored, dropped
@@ -60,6 +60,7 @@ src/viewer/autosave.ts     when a checkpoint of unsaved changes is made
 src/viewer/frame-bridge.js runs inside the rendered document, talks over postMessage
 src/platform.ts            files, dialogs, menus: everything from Tauri
 src/errors.ts              what was thrown, in words
+src/file-names.ts          the parts of a path
 src/smoke.ts               goes through the window as a user does, to check a build
 src/preferences.ts         what is kept in the local storage
 src/recents.ts             the files opened last

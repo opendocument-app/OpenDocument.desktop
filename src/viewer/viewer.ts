@@ -14,6 +14,7 @@
 */
 import type { Backend, Recalculation } from '../core/backend';
 import { errorText } from '../errors';
+import { baseName } from '../file-names';
 import * as platform from '../platform';
 import { darkenDocuments } from '../preferences';
 import { forgetRecent, rememberRecent } from '../recents';
@@ -367,7 +368,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     // "Save As". That works also without changes.
     const unsaved = dirty || session?.source().path === null;
     if (dirty !== saidDirty) {
-      saidDirty = !saidDirty;
+      saidDirty = dirty;
       pane.onDirty(saidDirty);
     }
     paintPen();
@@ -843,7 +844,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   }
 
   async function openPath(path: string, position: ReadingPosition | null = null): Promise<void> {
-    const name = platform.baseName(path);
+    const name = baseName(path);
     showResult(false);
     void setBusy(`Reading ${name}…`);
     opening.abort();

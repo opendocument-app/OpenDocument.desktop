@@ -1,5 +1,6 @@
 /* The alert under the bar of a document: one message at a time. */
 import { controlsOf } from './controls';
+import { element } from './elements';
 
 type Tone = 'error' | 'warn';
 type Choice = [label: string, run: () => void];
@@ -17,9 +18,7 @@ const TONES: Record<Tone, string[]> = {
 const WARNING = 6000;
 
 export function choiceButton([label, run]: Choice) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'mr-3 font-semibold underline underline-offset-2 hover:no-underline';
+  const button = element('button', 'mr-3 font-semibold underline underline-offset-2 hover:no-underline');
   button.textContent = label;
   button.addEventListener('click', run);
   return button;

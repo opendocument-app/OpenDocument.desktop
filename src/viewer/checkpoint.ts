@@ -36,7 +36,7 @@ export async function makeCheckpoint(engine: Backend, from: CheckpointSource) {
       }
       return { bytes, whole };
     } finally {
-      void doc.close().catch(() => {});
+      doc.close();
     }
   } catch (e) {
     // The next one gets a new engine: this one may be broken.
@@ -56,13 +56,12 @@ async function replay(doc: OpenDocument, { logs, applied }: Logs) {
 }
 
 function bytesOf(doc: OpenDocument, { marks, password }: CheckpointSource) {
-  if (marks !== null) return doc.annotate(marks);
-  return password === null ? doc.save() : doc.save(password);
+  return marks === null ? doc.save(password) : doc.annotate(marks);
 }
 
 async function needsPassword(engine: Backend, bytes: Uint8Array, name: string) {
   const copy = await engine.open(bytes.slice(), { name });
   const needs = await copy.isPasswordEncrypted();
-  void copy.close().catch(() => {});
+  copy.close();
   return needs;
 }

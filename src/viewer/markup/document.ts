@@ -7,9 +7,13 @@
   the window (see `styles.css`).
 */
 import { icon } from '../icons';
-import { barClass, home, pill, round } from './common';
+import { barClass, home, named, openedLook, round, roundButton, undoAndRedo } from './common';
 import { overview, overviewMenu, sheets } from './parts';
 import { strip } from './strip';
+
+/* Round in a narrow window, and with its word in a wide one. */
+const pill =
+  'flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full border border-outline text-xs font-medium transition-colors hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
 
 const bar = () => `<div class="${barClass}">
   ${home()}
@@ -19,42 +23,37 @@ const bar = () => `<div class="${barClass}">
     <p data-viewer-filename class="min-w-0 flex-1 truncate text-sm font-medium [[data-tabs]_&]:hidden"></p>
     <div data-viewer-tabs class="flex min-w-0 empty:hidden [[data-tabs]_&]:flex-1"></div>
 
-    <button data-viewer-find-open hidden type="button" title="Search this document" aria-label="Search this document" aria-expanded="false" class="${round}">${icon('search')}</button>
+    <button data-viewer-find-open hidden type="button" ${named('Search this document')} aria-expanded="false" class="${round}">${icon('search')}</button>
 
     <button
       data-viewer-overview-open
       hidden
       type="button"
       aria-expanded="false"
-      class="${round} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary"
+      class="${round} ${openedLook}"
     >
-      ${icon('pages', 'h-4 w-4')}
+      ${icon('pages')}
     </button>
 
-    <button data-viewer-present hidden type="button" title="Present from this slide" aria-label="Present from this slide" class="${round}">${icon('present')}</button>
+    ${roundButton('data-viewer-present hidden', 'Present from this slide', icon('present'))}
 
     <!-- Larger text that wraps anew. Only a text document has it. Pressed
          while its popup is open. -->
-    <button data-viewer-scale-open hidden type="button" title="Text size for reading" aria-label="Text size for reading" aria-expanded="false" aria-haspopup="dialog" class="${round} aria-expanded:border-primary aria-expanded:bg-primary aria-expanded:text-on-primary">
+    <button data-viewer-scale-open hidden type="button" ${named('Text size for reading')} aria-expanded="false" aria-haspopup="dialog" class="${round} ${openedLook}">
       <span aria-hidden="true" class="text-xs font-semibold leading-none">A<span class="text-[0.6rem]">A</span></span>
     </button>
 
     <!-- The magnifier tells this zoom of the page from the size of the text,
          which has letters. -->
     <div data-viewer-zoom hidden class="flex shrink-0 items-center gap-0.5">
-      <button data-viewer-zoom-out type="button" aria-label="Zoom out" title="Zoom out" class="${round}">${icon('zoomOut')}</button>
+      ${roundButton('data-viewer-zoom-out', 'Zoom out', icon('zoomOut'))}
       <button data-viewer-zoom-level type="button" title="Zoom: fit to window" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface">100%</button>
-      <button data-viewer-zoom-in type="button" aria-label="Zoom in" title="Zoom in" class="${round}">${icon('zoomIn')}</button>
+      ${roundButton('data-viewer-zoom-in', 'Zoom in', icon('zoomIn'))}
     </div>
 
-    <button data-viewer-print type="button" title="Print" aria-label="Print" class="${round}">${icon('printer')}</button>
+    ${roundButton('data-viewer-print', 'Print', icon('printer'))}
     <span data-viewer-history hidden class="flex shrink-0 items-center gap-0.5 sm:hidden">
-      <button data-viewer-undo type="button" disabled title="Undo" aria-label="Undo" class="${round}">
-        ${icon('undo', 'h-4 w-4')}
-      </button>
-      <button data-viewer-redo type="button" disabled title="Redo" aria-label="Redo" class="${round}">
-        ${icon('redo', 'h-4 w-4')}
-      </button>
+      ${undoAndRedo(roundButton)}
     </span>
     <button data-viewer-save hidden disabled type="button" title="Save" class="${pill} sm:px-3">
       ${icon('save', 'h-4 w-4 sm:hidden')}
@@ -62,8 +61,8 @@ const bar = () => `<div class="${barClass}">
     </button>
     <button data-viewer-pen hidden type="button" aria-pressed="false" class="${pill}">
       <span data-viewer-pen-icon class="flex">
-        <span data-viewer-pen-edit class="flex">${icon('pencil', 'h-4 w-4')}</span>
-        <span data-viewer-pen-mark hidden class="flex">${icon('highlighter', 'h-4 w-4')}</span>
+        <span data-viewer-pen-edit class="flex">${icon('pencil')}</span>
+        <span data-viewer-pen-mark hidden class="flex">${icon('highlighter')}</span>
       </span>
       <span data-viewer-pen-done hidden class="sr-only sm:not-sr-only">Done</span>
     </button>
@@ -119,9 +118,9 @@ const popups = () => `<!-- What the comment button opens. The comment goes where
 <div data-viewer-scale hidden role="dialog" aria-label="Text size" class="fixed z-50 w-64 rounded-xl border border-outline-variant bg-surface p-3 text-on-surface shadow-lg">
   <p class="text-xs text-on-surface-variant">Text size for reading. The file keeps its own.</p>
   <div class="mt-2 flex items-center justify-center gap-1">
-    <button data-viewer-scale-step="-1" type="button" title="Smaller text" aria-label="Smaller text" class="${round}">&minus;</button>
+    ${roundButton('data-viewer-scale-step="-1"', 'Smaller text', '&minus;')}
     <button data-viewer-scale-level type="button" title="Text size: reset to 100%" class="min-w-[3.25rem] rounded-full px-1 py-1 text-xs font-medium tabular-nums transition-colors hover:bg-surface-container">100%</button>
-    <button data-viewer-scale-step="1" type="button" title="Larger text" aria-label="Larger text" class="${round}">+</button>
+    ${roundButton('data-viewer-scale-step="1"', 'Larger text', '+')}
   </div>
 </div>
 

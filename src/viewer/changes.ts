@@ -125,9 +125,8 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
     const ops = await applyTo(doc);
     const recalc = cells ? await doc.recalculate() : null;
     if (recalc && changedElsewhere(ops, recalc)) behind = true;
-    const bytes = password === null ? await doc.save() : await doc.save(password);
     return {
-      bytes,
+      bytes: await doc.save(password),
       recalc,
       written() {
         unsaved = restored = false;

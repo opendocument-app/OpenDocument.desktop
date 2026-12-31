@@ -76,9 +76,12 @@ test('a stop fails what is open, and its documents wake no new engine', async ()
   const opening = backend.open(new Uint8Array(1), {});
   FakeWorker.made[0].answer({ handle: 1, fileType: 2 });
   const doc = await opening;
-  const saving = doc.save();
+  const saving = doc.save(null);
+  doc.close();
   backend.stop();
   await expect(saving).rejects.toMatchObject({ name: 'Closed' });
-  await expect(doc.save()).rejects.toMatchObject({ name: 'Closed' });
+  // Vitest fails the run for a rejection that nobody hears.
+  doc.close();
+  await expect(doc.save(null)).rejects.toMatchObject({ name: 'Closed' });
   expect(FakeWorker.made).toHaveLength(1);
 });

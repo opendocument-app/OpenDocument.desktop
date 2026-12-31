@@ -167,13 +167,13 @@ class WasmDocument implements OpenDocument {
   recalculate() {
     return this.call<Recalculation>('recalculate');
   }
-  save(password?: string) {
-    return password === undefined ? this.call<Uint8Array>('save') : this.call<Uint8Array>('save', password);
+  save(password: string | null) {
+    return this.call<Uint8Array>('save', password ?? undefined);
   }
   annotate(annotations: string) {
     return this.call<Uint8Array>('annotate', annotations);
   }
   close() {
-    return this.backend.callOpen<void>(this.worker, { op: 'close', handle: this.handle });
+    this.backend.callOpen(this.worker, { op: 'close', handle: this.handle }).catch(() => {});
   }
 }

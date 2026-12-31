@@ -5,6 +5,7 @@
 */
 import { WasmBackend } from './core/wasm-backend';
 import { errorText } from './errors';
+import { baseName } from './file-names';
 import * as platform from './platform';
 import { makeCheckpoint } from './viewer/checkpoint';
 import type { startShell } from './viewer/shell';
@@ -52,7 +53,7 @@ async function tryEntry(archive: string) {
   // No script reaches into the frame, so this says what its page would say.
   const data = { odrViewer: true, type: 'entry', path, save: false, name: '' };
   window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data }));
-  const name = platform.baseName(path);
+  const name = baseName(path);
   await shown(name);
   if (!shows('up')) throw new Error('no way back to the archive');
   find('up')!.click();
@@ -70,10 +71,10 @@ async function trySave(shell: Shell, engine: WasmBackend, { path, password }: Sm
     return now !== null && now.modified !== before?.modified;
   });
   const bytes = await platform.readFile(path);
-  const copy = await engine.open(bytes.slice(), { name: platform.baseName(path) });
+  const copy = await engine.open(bytes.slice(), { name: baseName(path) });
   if ((await copy.isPasswordEncrypted()) !== (password !== null)) throw new Error('the copy has another protection');
   if (password !== null) await copy.decrypt(password);
-  await copy.close();
+  copy.close();
   return bytes;
 }
 
@@ -104,7 +105,7 @@ async function trySecond(shell: Shell) {
 
 async function tryAll(shell: Shell, smoke: Smoke) {
   const { path, save, password } = smoke;
-  const name = platform.baseName(path);
+  const name = baseName(path);
   await shell.receive([{ type: 'file', path }]);
   if (password !== null) {
     await waitFor('the question for the password', () => shows('password'));

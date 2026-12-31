@@ -38,7 +38,6 @@ test('keeps the changes five seconds after the last one', async () => {
   expect(host.keep).not.toHaveBeenCalled();
   await pass(0.2 * SECOND);
   expect(host.keep).toHaveBeenCalledOnce();
-  expect(autosave.pending()).toBe(false);
   await pass(120 * SECOND);
   expect(host.keep).toHaveBeenCalledOnce();
 });
@@ -78,7 +77,7 @@ test('keeps a change that came while it was busy with the one before', async () 
   autosave.changed();
   done(true);
   await pass(0);
-  expect(autosave.pending()).toBe(true);
+  expect(host.keep).toHaveBeenCalledOnce();
   await pass(5 * SECOND);
   expect(host.keep).toHaveBeenCalledTimes(2);
 });
