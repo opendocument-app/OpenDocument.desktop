@@ -73,7 +73,8 @@ src-tauri/src/print.rs     the windows that print
 src-tauri/src/smoke.rs     what the smoke mode is told, and its report
 src-tauri/permissions/     which commands each kind of window may call
 src-tauri/src/files.rs     reads and writes of the files of the user
-src-tauri/src/title_bar.rs what the system says about title bars, the shortcuts, the snap layouts
+src-tauri/src/title_bar.rs what the system says about title bars, and the shortcuts
+src-tauri/src/title_bar/   for Windows: the keys of the web view, and the snap layouts
 src-tauri/src/checkpoints.rs the checkpoints in the data directory of the app
 src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focused window
 ```

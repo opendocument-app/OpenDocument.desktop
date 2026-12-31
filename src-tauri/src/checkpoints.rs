@@ -8,14 +8,13 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use percent_encoding::percent_decode_str;
 use serde_json::Value;
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
-use crate::files::write_atomically;
+use crate::files::{header_and_body, write_atomically};
 
 /// What nobody restored in this time is deleted.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -49,6 +48,11 @@ impl Ids {
 
     fn is_held_by_other(&self, id: &str, label: &str) -> bool {
         self.held.get(id).is_some_and(|holder| holder != label)
+    }
+
+    /// Whether there is one to restore: no window has it, and nobody deleted it.
+    fn is_left(&self, id: &str) -> bool {
+        !self.held.contains_key(id) && !self.dropped.contains(id)
     }
 }
 
@@ -97,18 +101,7 @@ fn about(path: &Path) -> Option<Value> {
 /// `x-about` header names. The one before stays until this one is complete.
 #[tauri::command(async)]
 pub fn keep_checkpoint(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("the body must be raw bytes".into());
-    };
-    let header = request
-        .headers()
-        .get("x-about")
-        .ok_or("no x-about header")?
-        .to_str()
-        .map_err(|e| e.to_string())?;
-    let json = percent_decode_str(header)
-        .decode_utf8()
-        .map_err(|e| e.to_string())?;
+    let (json, bytes) = header_and_body(&request, "x-about")?;
     let value: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     let id = value["id"].as_str().ok_or("no id")?;
     let path = path_of(&app, id)?;
@@ -130,45 +123,36 @@ pub fn keep_checkpoint(app: AppHandle, request: Request<'_>) -> Result<(), Strin
     Ok(())
 }
 
+/// Whether nobody restored it in time.
+fn is_old(entry: &fs::DirEntry) -> bool {
+    let modified = entry.metadata().and_then(|m| m.modified());
+    modified.is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEPT_FOR))
+}
+
 /// What there is to restore: every checkpoint that no window has open.
 #[tauri::command(async)]
 pub fn list_checkpoints(app: AppHandle) -> Result<Vec<Value>, String> {
+    let state = app.state::<Checkpoints>();
     let mut all = Vec::new();
     for entry in fs::read_dir(dir(&app)?)
         .map_err(|e| e.to_string())?
         .flatten()
     {
         let path = entry.path();
-        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
-            SystemTime::now()
-                .duration_since(t)
-                .is_ok_and(|d| d > KEPT_FOR)
-        });
-        if old {
-            let state = app.state::<Checkpoints>();
+        if is_old(&entry) {
+            let id = path.file_stem().and_then(|id| id.to_str());
+            // Under the lock, so no window takes it meanwhile.
             let ids = state.0.lock().unwrap();
-            if !path
-                .file_stem()
-                .and_then(|id| id.to_str())
-                .is_some_and(|id| ids.held.contains_key(id))
-            {
+            if !id.is_some_and(|id| ids.held.contains_key(id)) {
                 let _ = fs::remove_file(&path);
             }
-            continue;
-        }
-        if path.extension().is_none_or(|e| e != "checkpoint") {
-            continue;
-        }
-        let Some(value) = about(&path) else { continue };
-        let state = app.state::<Checkpoints>();
-        let held = state.0.lock().unwrap();
-        if value["id"]
-            .as_str()
-            .is_some_and(|id| !held.held.contains_key(id))
-        {
-            all.push(value);
+        } else if path.extension().is_some_and(|e| e == "checkpoint") {
+            all.extend(about(&path));
         }
     }
+    // At the end, for what happened while it read.
+    let ids = state.0.lock().unwrap();
+    all.retain(|about| about["id"].as_str().is_some_and(|id| ids.is_left(id)));
     Ok(all)
 }
 
@@ -254,6 +238,16 @@ mod tests {
         ids.free("a", "main");
         assert!(!ids.is_held_by_other("a", "doc-1"));
         assert!(ids.hold("a".into(), "doc-1"));
+    }
+
+    #[test]
+    fn one_that_is_open_or_deleted_is_not_left() {
+        let mut ids = Ids::default();
+        ids.hold("a".into(), "main");
+        ids.dropped.insert("b".into());
+        assert!(!ids.is_left("a"));
+        assert!(!ids.is_left("b"));
+        assert!(ids.is_left("c"));
     }
 
     #[test]

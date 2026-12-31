@@ -14,7 +14,7 @@ mod print;
 mod smoke;
 mod title_bar;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -27,15 +27,8 @@ fn paths_from_args(args: &[String], cwd: &Path) -> Vec<String> {
     args.iter()
         .skip(1)
         .filter(|a| !a.starts_with('-'))
-        .map(|a| {
-            let p = PathBuf::from(a);
-            if p.is_absolute() {
-                p
-            } else {
-                cwd.join(p)
-            }
-        })
-        .map(|p| p.to_string_lossy().into_owned())
+        // An absolute path takes the place of the directory.
+        .map(|a| cwd.join(a).to_string_lossy().into_owned())
         .collect()
 }
 
