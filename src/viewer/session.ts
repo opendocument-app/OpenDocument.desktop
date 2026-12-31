@@ -10,6 +10,7 @@ import { createChanges, type ChangesHost } from './changes';
 import type { CheckpointSource } from './checkpoint';
 import type { DocumentFrame } from './document-frame';
 import type { OpenedDocument } from './open-document';
+import { viewsOf } from './views';
 
 /** A file to open. A new document has no bytes, and one that was never saved
     has no path. */
@@ -73,17 +74,14 @@ export function createSession(
       source = { ...source, path: null };
     },
 
-    /** Its "document" view, or the only one of a file that has none. A workbook
-        has a view per sheet after it, which names the tabs. */
+    /** The whole of it. In a workbook, the parts name the tabs. */
     async render(): Promise<Rendered> {
-      const views = await doc.listViews();
-      if (!views.length) throw new Error('The document has nothing to show.');
-      const whole = Math.max(0, views.findIndex((v) => v.name === 'document'));
-      const { html } = await doc.render(views[whole].index);
+      const { whole, parts } = await viewsOf(doc);
+      const { html } = await doc.render(whole.index);
       return {
         html,
-        sheets: opened.partKind === 'sheet' ? views.filter((_, i) => i !== whole).map((v) => v.name) : [],
-        cuts: new Map(views.map((v, i) => [i === whole ? '' : v.name, v.sheetCut])),
+        sheets: opened.partKind === 'sheet' ? parts.map((v) => v.name) : [],
+        cuts: new Map([['', whole.sheetCut], ...parts.map((v) => [v.name, v.sheetCut] as const)]),
       };
     },
 

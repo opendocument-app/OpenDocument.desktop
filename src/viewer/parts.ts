@@ -11,6 +11,7 @@ import type { OpenDocument, OpenOptions, View } from '../core/backend';
 import { controlsOf, keepFocus } from './controls';
 import { createOverview, PICTURE_WIDTH, type Change, type Part } from './overview';
 import type { Answer, Page } from './page';
+import { viewsOf } from './views';
 
 export type PartKind = 'page' | 'slide' | 'sheet';
 type PdfPage = Answer<'annotation.getPages'>[number];
@@ -159,7 +160,7 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     const doc = await host.decode(PICTURE_OPTIONS, edited);
     if (!doc) return;
     try {
-      const views = (await doc.listViews()).slice(1);
+      const { parts: views } = await viewsOf(doc);
       if (mine !== paints) return void doc.close().catch(() => {});
       dropPictures();
       pictures = { doc, views };
