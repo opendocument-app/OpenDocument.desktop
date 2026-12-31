@@ -10,8 +10,8 @@ const LASTING_OPS = ['deleteRows', 'deleteColumns', 'setListStart'];
 export const opsOf = (log: string): SheetOp[] => JSON.parse(log).ops;
 
 /** Whether the engine could not take back a log that it refused, so that it has
-    some of it. The core has no type for that error. */
-export const isHalfDone = (e: unknown) => e instanceof Error && /could not be taken back/.test(e.message);
+    some of it. */
+export const isHalfDone = (e: unknown) => errorName(e) === 'EditRollbackFailed';
 
 /*
   Puts the operations of `log` into `doc`, and gives those that it took. The

@@ -60,7 +60,7 @@ test('an engine that crashed gets no more', async () => {
 });
 
 test('a log that was left half done fails', async () => {
-  const half = errorOf('EditError', 'the edit could not be taken back');
+  const half = errorOf('EditRollbackFailed');
   const { doc } = documentThat({ setCell: half });
   await expect(applyLog(doc, logOf('setCell'))).rejects.toBe(half);
 });
