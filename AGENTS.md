@@ -132,8 +132,8 @@ src-tauri/src/menu.rs      the menu bar; a click is a `menu` event to the focuse
   side.
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` in
   `src-tauri/` find nothing.
-- `cargo test` in `src-tauri/` tests the file access. It needs `dist/`, so run
-  `npm run build` first.
+- `cargo test` in `src-tauri/` tests the file access and who holds a checkpoint.
+  It needs `dist/`, so run `npm run build` first.
 - `node test/smoke.mjs <app binary>` opens every file in `test/documents/` in
   the built app, goes through the window by its controls, and saves a copy. CI
   runs it on all three systems. A file named `encrypted-<password>.<ext>` opens
