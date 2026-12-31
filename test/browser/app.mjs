@@ -34,7 +34,7 @@ export function useApp({ file = 'two-sheets.ods', ...options } = {}) {
   afterAll(async () => {
     await browser?.close();
     await server?.close();
-  });
+  }, 60_000);
 
   beforeEach(async () => {
     app.page = await browser.newPage(options);

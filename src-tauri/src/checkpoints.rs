@@ -49,6 +49,11 @@ impl Ids {
     fn is_held_by_other(&self, id: &str, label: &str) -> bool {
         self.held.get(id).is_some_and(|holder| holder != label)
     }
+
+    /// Whether there is one to restore: no window has it, and nobody deleted it.
+    fn is_left(&self, id: &str) -> bool {
+        !self.held.contains_key(id) && !self.dropped.contains(id)
+    }
 }
 
 impl Checkpoints {
@@ -145,12 +150,9 @@ pub fn list_checkpoints(app: AppHandle) -> Result<Vec<Value>, String> {
             all.extend(about(&path));
         }
     }
+    // At the end, for what happened while it read.
     let ids = state.0.lock().unwrap();
-    all.retain(|about| {
-        about["id"]
-            .as_str()
-            .is_some_and(|id| !ids.held.contains_key(id))
-    });
+    all.retain(|about| about["id"].as_str().is_some_and(|id| ids.is_left(id)));
     Ok(all)
 }
 
@@ -236,6 +238,16 @@ mod tests {
         ids.free("a", "main");
         assert!(!ids.is_held_by_other("a", "doc-1"));
         assert!(ids.hold("a".into(), "doc-1"));
+    }
+
+    #[test]
+    fn one_that_is_open_or_deleted_is_not_left() {
+        let mut ids = Ids::default();
+        ids.hold("a".into(), "main");
+        ids.dropped.insert("b".into());
+        assert!(!ids.is_left("a"));
+        assert!(!ids.is_left("b"));
+        assert!(ids.is_left("c"));
     }
 
     #[test]
