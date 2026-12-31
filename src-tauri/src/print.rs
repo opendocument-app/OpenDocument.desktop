@@ -28,7 +28,8 @@ pub struct PrintJobs {
 }
 
 impl PrintJobs {
-    pub fn is_gone(&self, label: &str) {
+    /// The window is gone.
+    pub fn forget_window(&self, label: &str) {
         self.waiting.lock().unwrap().remove(label);
     }
 }

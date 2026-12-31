@@ -53,7 +53,8 @@ impl Ids {
 }
 
 impl Checkpoints {
-    pub fn is_gone(&self, label: &str) {
+    /// The window is gone, and holds no checkpoint any more.
+    pub fn forget_window(&self, label: &str) {
         self.0.lock().unwrap().held.retain(|_, l| l != label);
     }
 }
@@ -263,7 +264,7 @@ mod tests {
             ids.hold("a".into(), "main");
             ids.hold("b".into(), "doc-1");
         }
-        checkpoints.is_gone("main");
+        checkpoints.forget_window("main");
         let ids = checkpoints.0.lock().unwrap();
         assert!(!ids.held.contains_key("a"));
         assert!(ids.held.contains_key("b"));

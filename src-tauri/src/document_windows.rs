@@ -38,16 +38,18 @@ impl DocumentWindows {
         self.shared.lock().unwrap()
     }
 
-    /// The files wait for the window with this label, which may come later.
-    pub fn wait_for(&self, label: &str, paths: Vec<String>) {
-        self.lock().wait_for(label, paths);
+    /// Keeps files for the window with this label, which may come later.
+    pub fn queue(&self, label: &str, paths: Vec<String>) {
+        self.lock().queue(label, paths);
     }
 
-    pub fn has_focus(&self, label: &str) {
+    /// The window got the focus.
+    pub fn set_front(&self, label: &str) {
         self.lock().front = Some(label.to_string());
     }
 
-    pub fn is_gone(&self, label: &str) {
+    /// The window is gone.
+    pub fn forget_window(&self, label: &str) {
         let mut shared = self.lock();
         shared.ready.remove(label);
         shared.pending.remove(label);
@@ -56,7 +58,7 @@ impl DocumentWindows {
 }
 
 impl Shared {
-    fn wait_for(&mut self, label: &str, paths: Vec<String>) {
+    fn queue(&mut self, label: &str, paths: Vec<String>) {
         if !paths.is_empty() {
             let waiting = self.pending.entry(label.to_string()).or_default();
             waiting.extend(files_of(paths));
@@ -269,10 +271,10 @@ pub fn route_paths(app: &AppHandle, paths: Vec<String>) {
         let _ = app.emit_to(window.label(), "arrivals", files_of(paths));
         bring_up(window);
     } else if let Some(window) = documents.first() {
-        shared.wait_for(window.label(), paths);
+        shared.queue(window.label(), paths);
     } else if app.try_state::<title_bar::TitleBar>().is_none() {
         // macOS sends the files of a launch before the first window is made.
-        shared.wait_for(FIRST, paths);
+        shared.queue(FIRST, paths);
     } else {
         drop(shared);
         let _ = new_document_window(app, files_of(paths), None);

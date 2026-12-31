@@ -78,7 +78,7 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             let paths = paths_from_args(&args, &cwd);
             app.state::<DocumentWindows>()
-                .wait_for(document_windows::FIRST, paths);
+                .queue(document_windows::FIRST, paths);
             app.manage(title_bar::TitleBar::read());
             menu::install(app.handle())?;
             document_windows::build_document_window(
@@ -92,12 +92,14 @@ pub fn run() {
             let label = window.label();
             match event {
                 tauri::WindowEvent::Focused(true) if !print::is_print_window(label) => {
-                    window.state::<DocumentWindows>().has_focus(label);
+                    window.state::<DocumentWindows>().set_front(label);
                 }
                 tauri::WindowEvent::Destroyed => {
-                    window.state::<DocumentWindows>().is_gone(label);
-                    window.state::<print::PrintJobs>().is_gone(label);
-                    window.state::<checkpoints::Checkpoints>().is_gone(label);
+                    window.state::<DocumentWindows>().forget_window(label);
+                    window.state::<print::PrintJobs>().forget_window(label);
+                    window
+                        .state::<checkpoints::Checkpoints>()
+                        .forget_window(label);
                 }
                 _ => {}
             }
