@@ -6,8 +6,7 @@
 //! and send it to the text field of the web view.
 
 use tauri::menu::{
-    AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID,
-    WINDOW_SUBMENU_ID,
+    CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
 use tauri_plugin_opener::OpenerExt;
@@ -155,7 +154,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     #[cfg(target_os = "macos")]
     {
-        let about = AboutMetadata {
+        let about = tauri::menu::AboutMetadata {
             website: Some(WEBSITE.into()),
             ..Default::default()
         };
@@ -179,7 +178,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = AboutMetadata::default();
         file.append(&separator()?)?;
         file.append(&quit)?;
     }

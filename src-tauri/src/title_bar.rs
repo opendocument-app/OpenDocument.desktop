@@ -2,6 +2,11 @@
 //! system draws its buttons over it. On Windows and Linux the page has buttons
 //! of its own, and the menu bar opens from one of them.
 
+#[cfg(windows)]
+mod keys;
+#[cfg(windows)]
+mod snap;
+
 #[cfg(not(target_os = "macos"))]
 use tauri::{menu::ContextMenu, LogicalPosition, Manager};
 use tauri::{AppHandle, WebviewWindow};
@@ -135,52 +140,6 @@ fn take_key(window: &WebviewWindow, key: char, ctrl: bool, shift: bool, alt: boo
     true
 }
 
-#[cfg(windows)]
-mod keys {
-    use tauri::WebviewWindow;
-    use webview2_com::AcceleratorKeyPressedEventHandler;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
-    };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_RMENU,
-        VK_SHIFT,
-    };
-
-    pub fn listen(window: WebviewWindow, controller: &ICoreWebView2Controller) {
-        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
-            let mut code = 0;
-            unsafe {
-                args.KeyEventKind(&mut kind)?;
-                args.VirtualKey(&mut code)?;
-            }
-            let down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
-            let key = match VIRTUAL_KEY(code as u16) {
-                VK_OEM_PLUS => '=',
-                VK_OEM_MINUS => '-',
-                // Letters and digits have the code of their sign.
-                VIRTUAL_KEY(c @ (0x30..=0x39 | 0x41..=0x5A)) => c as u8 as char,
-                _ => return Ok(()),
-            };
-            let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
-            let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
-            // AltGr counts as Ctrl and Alt, but it types.
-            let types = held(VK_RMENU);
-            if down && !types && super::take_key(&window, key, ctrl, shift, alt) {
-                unsafe { args.SetHandled(true)? };
-            }
-            Ok(())
-        }));
-        let _ = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut 0) };
-    }
-}
-
 fn toggle_maximize(window: &WebviewWindow) -> tauri::Result<()> {
     if window.is_maximized()? {
         window.unmaximize()
@@ -245,153 +204,5 @@ pub fn maximize_area(window: WebviewWindow, area: Option<[f64; 4]>) -> Result<()
     {
         let _ = (window, area);
         Ok(())
-    }
-}
-
-/// The web view takes the mouse of the whole window, so a window without a
-/// look lies over the button. It answers as the maximize button and passes on
-/// what the mouse does there.
-#[cfg(windows)]
-mod snap {
-    use tauri::{Emitter, WebviewWindow};
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, FindWindowExW, GetWindowLongPtrW, RegisterClassExW,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, CREATESTRUCTW, GWLP_USERDATA, HTMAXBUTTON,
-        HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WINDOW_EX_STYLE, WM_NCCREATE,
-        WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
-    };
-
-    const CLASS: PCWSTR = w!("ODR_MAXIMIZE_AREA");
-    /// Tauri resizes the window with this one. It stays above, so the top
-    /// edge over the button resizes too.
-    const BORDERS: PCWSTR = w!("TAURI_DRAG_RESIZE_BORDERS");
-
-    struct Data {
-        window: WebviewWindow,
-        /// What the page was told last: `hover`, `press` or nothing.
-        look: &'static str,
-    }
-
-    impl Data {
-        fn tell(&mut self, look: &'static str) {
-            if self.look != look {
-                self.look = look;
-                let _ = self
-                    .window
-                    .emit_to(self.window.label(), "maximize-look", look);
-            }
-        }
-    }
-
-    pub fn place(window: &WebviewWindow, area: Option<[f64; 4]>) {
-        let (Ok(parent), Ok(scale)) = (window.hwnd(), window.scale_factor()) else {
-            return;
-        };
-        let own = unsafe { FindWindowExW(Some(parent), None, CLASS, PCWSTR::null()) }.ok();
-        let Some(area) = area else {
-            if let Some(own) = own {
-                let _ = unsafe { ShowWindow(own, SW_HIDE) };
-            }
-            return;
-        };
-        let [x, y, width, height] = area.map(|v| (v * scale).round() as i32);
-        let Some(own) = own.or_else(|| create(window, parent)) else {
-            return;
-        };
-        unsafe {
-            let above =
-                FindWindowExW(Some(parent), None, BORDERS, PCWSTR::null()).unwrap_or(HWND_TOP);
-            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-            let _ = SetWindowPos(own, Some(above), x, y, width, height, flags);
-        }
-    }
-
-    fn create(window: &WebviewWindow, parent: HWND) -> Option<HWND> {
-        unsafe {
-            let instance = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
-            // Fails where another window has registered it, which is as good.
-            RegisterClassExW(&WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(proc),
-                hInstance: instance.unwrap_or_default(),
-                lpszClassName: CLASS,
-                ..Default::default()
-            });
-            let data = Box::into_raw(Box::new(Data {
-                window: window.clone(),
-                look: "",
-            }));
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                CLASS,
-                PCWSTR::null(),
-                WS_CHILD | WS_CLIPSIBLINGS,
-                0,
-                0,
-                0,
-                0,
-                Some(parent),
-                None,
-                instance,
-                Some(data as _),
-            )
-            .ok()
-        }
-    }
-
-    unsafe extern "system" fn proc(
-        own: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        if message == WM_NCCREATE {
-            let data = (*(lparam.0 as *const CREATESTRUCTW)).lpCreateParams;
-            SetWindowLongPtrW(own, GWLP_USERDATA, data as _);
-        }
-        let data = GetWindowLongPtrW(own, GWLP_USERDATA) as *mut Data;
-        if data.is_null() {
-            return DefWindowProcW(own, message, wparam, lparam);
-        }
-        match message {
-            WM_NCHITTEST => return LRESULT(HTMAXBUTTON as _),
-            WM_NCMOUSEMOVE => {
-                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE | TME_NONCLIENT,
-                    hwndTrack: own,
-                    dwHoverTime: 0,
-                });
-                if (*data).look != "press" {
-                    (*data).tell("hover");
-                }
-            }
-            WM_NCMOUSELEAVE => (*data).tell(""),
-            // The default draws a button of an old Windows here.
-            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
-                (*data).tell("press");
-                return LRESULT(0);
-            }
-            WM_NCLBUTTONUP => {
-                if (*data).look == "press" {
-                    (*data).tell("hover");
-                    let _ = super::toggle_maximize(&(*data).window);
-                }
-                return LRESULT(0);
-            }
-            WM_NCDESTROY => {
-                SetWindowLongPtrW(own, GWLP_USERDATA, 0);
-                drop(Box::from_raw(data));
-            }
-            _ => {}
-        }
-        DefWindowProcW(own, message, wparam, lparam)
     }
 }
