@@ -40,7 +40,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
 
   let offers = NO_OFFERS;
   /** The pen or the eraser, armed until it is pressed again. */
-  let drawing: DrawingTool | null = null;
+  let armedTool: DrawingTool | null = null;
 
   const comment = createCommentForm(root, {
     async insert(content) {
@@ -52,8 +52,8 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
   });
 
   function show(tool: DrawingTool | null) {
-    drawing = tool;
-    for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === drawing));
+    armedTool = tool;
+    for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === armedTool));
   }
 
   /* The page does not say which tool is armed, so it is asked after each press. */
@@ -68,9 +68,9 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
      goes down, as it takes the caret away, and a message asks for one. A slide
      and a drawing take a picture without a caret. */
   async function atTheCaret(what: Insert, insert: () => void) {
-    const free = offers.calls.includes('insertSlide') || (offers.drawing && what === 'picture');
+    const free = offers.calls.includes('insertSlide') || (offers.isDrawing && what === 'picture');
     if (!free && !(await frame.hasCaret())) {
-      if (drawing) await arm(null);
+      if (armedTool) await arm(null);
       say('Put the cursor in the text first.');
       return;
     }
@@ -114,17 +114,17 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
   });
   for (const b of drawBtns) {
     const tool = b.dataset.viewerDraw as DrawingTool;
-    b.addEventListener('click', () => frame.inTurn(() => arm(drawing === tool ? null : tool)));
+    b.addEventListener('click', () => frame.inTurn(() => arm(armedTool === tool ? null : tool)));
   }
 
   return {
     offer(next: EditOffers) {
       offers = next;
-      const { calls, sheet } = offers;
+      const { calls, isSheet } = offers;
       for (const b of insertBtns) b.hidden = !calls.includes(INSERTS[b.dataset.viewerInsert as Insert]);
       insertGroup.hidden = insertBtns.every((b) => b.hidden);
       drawGroup.hidden = !calls.includes('setTool');
-      drawGroup.dataset.viewerIn = sheet ? 'draw' : 'insert';
+      drawGroup.dataset.viewerIn = isSheet ? 'draw' : 'insert';
     },
     /** The edit mode ends, and the page puts the pen away with it. */
     putAway() {
@@ -132,7 +132,7 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
       comment.close();
     },
     armPen: () => frame.inTurn(() => arm('pen')),
-    armedButton: () => drawBtns.find((b) => b.dataset.viewerDraw === drawing),
+    armedButton: () => drawBtns.find((b) => b.dataset.viewerDraw === armedTool),
     comment: { isOpen: comment.isOpen, close: comment.close },
   };
 }

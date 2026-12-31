@@ -7,10 +7,10 @@ import type { Recalculation } from '../core/backend';
 import type { Say } from './alert';
 import type { Collected } from './changes';
 import { extensionOf } from './open-document';
-import { sameOrigin, type Session } from './session';
+import { sameStamp, type Session } from './session';
 
 export interface SavingHost {
-  files: Pick<typeof import('../platform'), 'baseName' | 'fileOrigin' | 'pickSaveTarget' | 'writeFile'>;
+  files: Pick<typeof import('../platform'), 'baseName' | 'fileStamp' | 'pickSaveTarget' | 'writeFile'>;
   session(): Session | null;
   /** The document takes changes, so there can be something to save. */
   canSave(): boolean;
@@ -82,9 +82,9 @@ export function createSaving(host: SavingHost) {
       mine.savedAs(bytes, files.baseName(target), target);
       written();
       host.written(mine, target);
-      const now = await files.fileOrigin(target);
+      const now = await files.fileStamp(target);
       if (!isCurrent(mine)) return false;
-      mine.setOrigin(now);
+      mine.setStamp(now);
       await host.showSaved(recalc);
       return true;
     } catch (e) {
@@ -98,9 +98,9 @@ export function createSaving(host: SavingHost) {
 
   /* Whether the file is another one than was opened or last saved. */
   async function isChanged(mine: Session, path: string) {
-    const now = await files.fileOrigin(path);
-    const known = mine.source().origin ?? null;
-    return now !== null && known !== null && !sameOrigin(known, now);
+    const now = await files.fileStamp(path);
+    const known = mine.source().stamp ?? null;
+    return now !== null && known !== null && !sameStamp(known, now);
   }
 
   /** The file belongs to another program now, so a save asks for a place. */

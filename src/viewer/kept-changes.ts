@@ -9,7 +9,7 @@ import type { Checkpoint } from '../platform';
 import type { Say } from './alert';
 import { createAutosave } from './autosave';
 import { makeCheckpoint } from './checkpoint';
-import { sameOrigin, type Snapshot, type Source } from './session';
+import { sameStamp, type Snapshot, type Source } from './session';
 
 export interface KeptChangesHost {
   files: Pick<
@@ -18,7 +18,7 @@ export interface KeptChangesHost {
     | 'checkpoints'
     | 'discardCheckpoint'
     | 'dropCheckpoint'
-    | 'fileOrigin'
+    | 'fileStamp'
     | 'freeCheckpoint'
     | 'holdCheckpoint'
     | 'keepCheckpoint'
@@ -126,15 +126,15 @@ export function createKeptChanges({ files, keeper, isDirty, isBusy, snapshot, sa
         void files.freeCheckpoint(kept.id);
         throw e;
       }
-      const now = kept.path ? await files.fileOrigin(kept.path) : null;
+      const now = kept.path ? await files.fileStamp(kept.path) : null;
       if (signal.aborted) {
         void files.freeCheckpoint(kept.id);
         return null;
       }
-      const changed = now !== null && !sameOrigin(kept.origin, now);
+      const changed = now !== null && !sameStamp(kept.origin, now);
       // With another original or none, a save asks for a place.
       const path = changed || !now ? null : kept.path;
-      return { source: { bytes, name: kept.name, path, origin: kept.origin }, changed };
+      return { source: { bytes, name: kept.name, path, stamp: kept.origin }, changed };
     },
 
     /** Offers the checkpoint of the file that just opened, if it has one. */

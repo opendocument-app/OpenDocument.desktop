@@ -51,7 +51,7 @@ const PICTURE_OPTIONS: OpenOptions = {
 /** The document as the overview sees it. */
 export interface PartsDocument {
   /** What it has; null for a document without parts. */
-  kind: PartKind | null;
+  partKind: PartKind | null;
   editing: boolean;
   /** Its parts can be added, moved and deleted now. */
   changeable: boolean;
@@ -110,8 +110,8 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
 
   const overview = createOverview(root, signal, {
     label(i) {
-      const { kind } = host.document();
-      return kind ? WORDS[kind].one(String(i + 1)) : '';
+      const { partKind } = host.document();
+      return partKind ? WORDS[partKind].one(String(i + 1)) : '';
     },
     async picture(i) {
       const view = pictures?.views[i];
@@ -145,7 +145,7 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   for (const b of openBtns) {
     b.addEventListener('click', () => {
       if (overview.isOpen()) overview.close();
-      else if (host.document().kind) overview.open(b);
+      else if (host.document().partKind) overview.open(b);
     });
   }
 
@@ -172,28 +172,28 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   /** Lists the parts again, where the overview is open. */
   async function refresh() {
     window.clearTimeout(timer);
-    const { kind } = host.document();
-    if (!kind || !overview.isOpen()) return;
+    const { partKind } = host.document();
+    if (!partKind || !overview.isOpen()) return;
     const mine = ++paints;
-    const words = WORDS[kind];
+    const words = WORDS[partKind];
     title.textContent = words.title;
     for (const b of actBtns) {
       const label = words.acts[b.dataset.viewerPart as Change];
       b.hidden = label === null;
       if (label) b.querySelector('span')!.textContent = label;
     }
-    if (kind !== 'sheet') {
+    if (partKind !== 'sheet') {
       try {
         // The page turns and moves its pages itself, so their pictures stay.
-        if (kind === 'slide') await takePictures(true);
+        if (partKind === 'slide') await takePictures(true);
         else if (!pictures) await takePictures(false);
       } catch (e) {
         // Without pictures, the numbers still lead there.
         console.warn(e);
       }
     }
-    const parts = await LISTS[kind]();
-    if (mine !== paints || kind !== host.document().kind) return;
+    const parts = await LISTS[partKind]();
+    if (mine !== paints || partKind !== host.document().partKind) return;
     overview.setOptions(words.options);
     overview.update(parts, pictures !== painted);
     painted = pictures;
@@ -261,16 +261,16 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   }
 
   function insert(at: number) {
-    const { kind } = host.document();
-    if (kind === 'page') page.call('annotation.insertPage', at);
-    else if (kind === 'slide') page.call('editing.insertSlide', { layout: host.slideLayout(), index: at });
+    const { partKind } = host.document();
+    if (partKind === 'page') page.call('annotation.insertPage', at);
+    else if (partKind === 'slide') page.call('editing.insertSlide', { layout: host.slideLayout(), index: at });
     else page.call('editing.insertSheet', { index: at });
   }
 
   async function remove(at: number) {
-    const { kind } = host.document();
-    if (kind === 'slide') page.call('editing.removeSlide', { page: at });
-    else if (kind === 'sheet') page.call('editing.removeSheet', { sheet: at });
+    const { partKind } = host.document();
+    if (partKind === 'slide') page.call('editing.removeSlide', { page: at });
+    else if (partKind === 'sheet') page.call('editing.removeSheet', { sheet: at });
     else if (await page.ask('annotation.removePage', at)) {
       // Which one went is not always plain to see.
       host.say(`Page ${String(at + 1)} was deleted. Undo brings it back.`);
@@ -278,9 +278,9 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   }
 
   function move(from: number, to: number) {
-    const { kind } = host.document();
-    if (kind === 'page') page.call('annotation.movePage', from, to);
-    else if (kind === 'slide') page.call('editing.moveSlide', { page: from, index: to });
+    const { partKind } = host.document();
+    if (partKind === 'page') page.call('annotation.movePage', from, to);
+    else if (partKind === 'slide') page.call('editing.moveSlide', { page: from, index: to });
     else page.call('editing.moveSheet', { sheet: from, index: to });
     follow(to);
   }
@@ -302,17 +302,17 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
     },
     /** The buttons that open it, and what it offers. */
     paint() {
-      const { kind, editing, changeable, arrangeable, sheetNames } = host.document();
-      const inStrip = editing && (kind === 'slide' || (kind === 'page' && arrangeable));
+      const { partKind, editing, changeable, arrangeable, sheetNames } = host.document();
+      const inStrip = editing && (partKind === 'slide' || (partKind === 'page' && arrangeable));
       strip.hidden = !inStrip;
       line.style.display = inStrip ? '' : 'none';
       for (const b of openBtns) {
         if (!strip.contains(b)) {
-          b.hidden = kind === null || inStrip || (kind === 'sheet' && sheetNames.length < 2);
+          b.hidden = partKind === null || inStrip || (partKind === 'sheet' && sheetNames.length < 2);
           // A wide window has the tabs of a workbook.
-          b.classList.toggle('sm:hidden', kind === 'sheet');
+          b.classList.toggle('sm:hidden', partKind === 'sheet');
         }
-        if (kind) b.title = b.ariaLabel = WORDS[kind].title;
+        if (partKind) b.title = b.ariaLabel = WORDS[partKind].title;
       }
       history.hidden = !changeable;
       overview.setChangeable(changeable);

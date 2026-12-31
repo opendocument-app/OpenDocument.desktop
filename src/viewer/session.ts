@@ -4,7 +4,7 @@
   one for each document it opens, and nothing of it is left for the next.
 */
 import type { Backend, OpenDocument, OpenOptions, View } from '../core/backend';
-import type { Origin } from '../platform';
+import type { FileStamp } from '../platform';
 import { applyLog } from './apply-log';
 import { createChanges, type ChangesHost } from './changes';
 import type { CheckpointSource } from './checkpoint';
@@ -19,12 +19,12 @@ export interface Source {
   path: string | null;
   /** The file at `path` as the bytes were read or written. A checkpoint has
       the one of its original. */
-  origin?: Origin | null;
+  stamp?: FileStamp | null;
   /** In an archive the open document came from: the path of that entry. */
   entry?: string;
 }
 
-export const sameOrigin = (a: Origin | null, b: Origin | null) => a?.size === b?.size && a?.modified === b?.modified;
+export const sameStamp = (a: FileStamp | null, b: FileStamp | null) => a?.size === b?.size && a?.modified === b?.modified;
 
 /** The markup of a document, and the sheets it has. */
 export interface Rendered {
@@ -65,8 +65,8 @@ export function createSession(
       source = { bytes, name, path };
     },
     /** The file as the save left it. */
-    setOrigin(origin: Origin | null) {
-      source.origin = origin;
+    setStamp(stamp: FileStamp | null) {
+      source.stamp = stamp;
     },
     /** The file belongs to another program now, so a save asks for a place. */
     leaveFile() {
@@ -82,7 +82,7 @@ export function createSession(
       const { html } = await doc.render(views[whole].index);
       return {
         html,
-        sheets: opened.parts === 'sheet' ? views.filter((_, i) => i !== whole).map((v) => v.name) : [],
+        sheets: opened.partKind === 'sheet' ? views.filter((_, i) => i !== whole).map((v) => v.name) : [],
         cuts: new Map(views.map((v, i) => [i === whole ? '' : v.name, v.sheetCut])),
       };
     },
@@ -97,9 +97,9 @@ export function createSession(
       const marks = marked ? await frame.ask('annotation.getAnnotations') : null;
       const at = await position();
       if (closed || (marked && !marks)) return null;
-      const { name, path, origin = null } = source;
+      const { name, path, stamp = null } = source;
       const content: CheckpointSource = { name, base, blank, logs, applied, marks, password };
-      return { content, about: { name, kind: opened.mimeType, path, origin, position: at } };
+      return { content, about: { name, kind: opened.mimeType, path, origin: stamp, position: at } };
     },
 
     /** The file in a second decode, with the changes so far where `edited`. */

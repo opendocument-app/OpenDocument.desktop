@@ -27,8 +27,8 @@ export function createFormatTools(root: HTMLElement, page: Page) {
   let offers = NO_OFFERS;
   /** The size the selection has, in points; none where its runs differ. */
   let size: number | null = null;
-  /** The kind of list the selection is in. */
-  let list: FormatStyle['list'] = null;
+  /** The type of list the numbers and bullets are shown for. */
+  let shownList: FormatStyle['list'] = null;
 
   const format = (style: FormatStyle) => page.call('editing.format', style);
   const toggleOf = (b: HTMLElement) => b.dataset.viewerStyle as ToggleProperty;
@@ -78,14 +78,14 @@ export function createFormatTools(root: HTMLElement, page: Page) {
 
   /* A slide's list counts through, so it takes no start of its own. */
   function paintList(style: SelectionStyle) {
-    const kind = style.list ?? null;
-    if (kind !== list || !labelSelect.options.length) {
+    const list = style.list ?? null;
+    if (list !== shownList || !labelSelect.options.length) {
       labelSelect.replaceChildren(
         new Option('–', ''),
-        ...(LABELS[kind ?? ''] ?? []).map(({ label, name }) => new Option(name, JSON.stringify(label))),
+        ...(LABELS[list ?? ''] ?? []).map(({ label, name }) => new Option(name, JSON.stringify(label))),
       );
     }
-    list = kind;
+    shownList = list;
     const label = style.listLabel ? JSON.stringify(style.listLabel) : '';
     labelSelect.value = [...labelSelect.options].some((o) => o.value === label) ? label : '';
     labelSelect.disabled = list === null;
@@ -108,7 +108,7 @@ export function createFormatTools(root: HTMLElement, page: Page) {
     });
   }
   for (const b of alignBtns) {
-    b.addEventListener('click', () => format({ align: offers.sheet && isPressed(b) ? null : (b.dataset.viewerAlign as FormatStyle['align']) }));
+    b.addEventListener('click', () => format({ align: offers.isSheet && isPressed(b) ? null : (b.dataset.viewerAlign as FormatStyle['align']) }));
   }
   // An item of a list moves by a level, any other paragraph by half an inch.
   for (const b of indentBtns) {
@@ -123,14 +123,14 @@ export function createFormatTools(root: HTMLElement, page: Page) {
   return {
     offer(next: EditOffers) {
       offers = next;
-      const { calls, formats, sheet } = offers;
+      const { calls, formats, isSheet } = offers;
       const formattable = calls.includes('format');
       const indents = calls.includes('shiftIndent');
       group.hidden = !formattable;
       for (const el of keyed) el.hidden = !(el.dataset.viewerKey ?? '').split(' ').some((key) => formats.includes(key as FormatKey));
       listGroup.hidden = !(formattable && (formats.includes('list') || indents));
       for (const b of indentBtns) b.hidden = !indents;
-      for (const b of alignBtns) b.hidden = sheet && b.dataset.viewerAlign === 'justify';
+      for (const b of alignBtns) b.hidden = isSheet && b.dataset.viewerAlign === 'justify';
     },
     showSelection(style: SelectionStyle) {
       paintStyles(style);
