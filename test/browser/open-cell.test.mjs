@@ -72,3 +72,9 @@ test('a reload for another colour scheme waits for it', async () => {
   await expect.poll(() => fake('writes'), { timeout: 20_000 }).toEqual([FILE]);
   expect(await saved()).toContain('55123');
 }, 60_000);
+
+test('a save says why it leaves out a formula', async () => {
+  await typeInCell('=SUM(A1');
+  await menu('save');
+  await pane('[data-viewer-alert]').filter({ hasText: 'formula does not parse' }).waitFor();
+}, 60_000);

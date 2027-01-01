@@ -32,8 +32,7 @@ export function createCommentForm(root: HTMLElement, host: CommentHost) {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    // a comment holds no tab
-    const comment = { text: text.value.trim().replace(/\t/g, ' '), author: author.value.trim() };
+    const comment = { text: text.value.trim(), author: author.value.trim() };
     if (!comment.text) return;
     keptAuthor.set(comment.author);
     // Where the page refused, the alert says why and the text stays.

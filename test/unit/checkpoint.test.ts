@@ -11,7 +11,7 @@ const source = { name: 'a.ods', base: BYTES, blank: undefined, logs: [LOG], appl
 function engineWith(doc: object = {}) {
   const document = {
     decrypt: async () => {},
-    edit: async () => {},
+    editFitting: async () => [],
     save: vi.fn(async () => BYTES),
     isPasswordEncrypted: async () => true,
     close: () => {},
@@ -37,7 +37,7 @@ test('they are never kept in the clear', async () => {
 });
 
 test('says where changes are missing that the user does not know of', async () => {
-  const refuses = { edit: () => Promise.reject(new Error('refused')) };
+  const refuses = { editFitting: async () => [{ index: 0, op: 'setCell', message: 'refused' }] };
   expect(await makeCheckpoint(engineWith().engine, source)).toMatchObject({ whole: true });
   expect(await makeCheckpoint(engineWith(refuses).engine, source)).toMatchObject({ whole: false });
   // The engine of the page refused them too, so the user was told.

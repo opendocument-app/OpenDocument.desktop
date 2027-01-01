@@ -10,6 +10,7 @@ import { createChanges, type ChangesHost } from './changes';
 import type { CheckpointSource } from './checkpoint';
 import type { DocumentFrame } from './document-frame';
 import type { OpenedDocument } from './open-document';
+import { printMarkup } from './print-markup';
 import { viewsOf } from './views';
 
 /** A file to open. A new document has no bytes, and one that was never saved
@@ -88,6 +89,27 @@ export function createSession(
     /** The bytes for a file, with every change of the page. */
     collect: (marks: boolean, cells: boolean) =>
       marks ? changes.collectMarks(doc) : changes.collectEdits(doc, cells, password),
+
+    /** The markup for a print, with every change of the page. */
+    async print(engine: Backend, marks: boolean, cells: boolean, sheet?: string): Promise<string> {
+      if (!marks) {
+        if (changes.dirty()) await changes.applyEdits(doc, cells);
+        try {
+          return await printMarkup(engine, doc, sheet);
+        } finally {
+          await doc.configure(options);
+        }
+      }
+      // The marks are in the page or in the file, and never in the engine.
+      const { bytes, name } = source;
+      const marked = changes.dirty() || !bytes ? (await changes.collectMarks(doc)).bytes : bytes.slice();
+      const copy = await engine.open(marked, { name });
+      try {
+        return await printMarkup(engine, copy);
+      } finally {
+        copy.close();
+      }
+    },
 
     /** The document as it is now, for a checkpoint. Null where it is in flux. */
     async snapshot(marked: boolean) {

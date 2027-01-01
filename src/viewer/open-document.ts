@@ -192,19 +192,16 @@ export async function openDocument(
     signal.throwIfAborted();
     const password = await unlock(doc, request, { ...host, busy });
     signal.throwIfAborted();
-    // The name said something else than what is inside, so the file opens again
-    // with the options for that.
+    // The name said something else than what is inside.
     if (password !== null && doc.fileType !== info?.fileType) {
       info = typeInfo(engine, doc.fileType);
       options = optionsFor(engine, info, request);
-      doc.close();
-      doc = await engine.open(bytes!.slice(), options);
-      await doc.decrypt(password);
+      await doc.configure(options);
     }
     const documentType = (await doc.meta().catch(() => ({}) as Record<string, unknown>)).documentType;
     const present = documentType === 'presentation';
     const pages = Boolean(info?.capabilities?.annotate);
-    const rights = { ...(await rightsOf(doc, info, password !== null)), present };
+    const rights = { ...(await rightsOf(engine, doc)), present };
     signal.throwIfAborted();
     return {
       doc,
@@ -253,15 +250,8 @@ async function unlock(doc: OpenDocument, { name, password }: OpenRequest, { busy
   }
 }
 
-async function rightsOf(doc: OpenDocument, info: TypeInfo | undefined, encrypted: boolean) {
-  const holds = async (question: () => Promise<boolean>) => {
-    try {
-      return (await question()) === true;
-    } catch {
-      return false;
-    }
-  };
-  const edit = isEditable(info) && (await holds(async () => (await doc.isEditable()) && (await doc.isSavable(encrypted))));
-  const mark = Boolean(info?.capabilities?.annotate) && (await holds(() => doc.isAnnotatable()));
-  return { edit, mark };
+async function rightsOf(engine: Backend, doc: OpenDocument) {
+  const { none, document, text, marks } = engine.enums().EditableContent;
+  const content = await doc.editableContent().catch(() => none);
+  return { edit: content === document || content === text, mark: content === marks };
 }

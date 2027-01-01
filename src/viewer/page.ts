@@ -7,9 +7,11 @@ import type {
   AnnotationChangeDetail,
   AnnotationToolChangeDetail,
   CellsStaleDetail,
+  DrawingToolChangeDetail,
   EditChangeDetail,
   EditModeChangeDetail,
   EditRefusedDetail,
+  LinkPressDetail,
   Odr,
   OdrAnnotation,
   OdrEditing,
@@ -72,10 +74,12 @@ interface PageEvents {
   presentationChange: PresentationChangeDetail;
   textScaleChange: number;
   annotationToolChange: AnnotationToolChangeDetail;
+  drawingToolChange: DrawingToolChangeDetail;
   cellsStale: CellsStaleDetail;
   selectionChange: SelectionStyle;
   searchChange: SearchChangeDetail;
   annotationChange: AnnotationChangeDetail;
+  linkPress: LinkPressDetail;
   error: { code: number; message: string };
 }
 

@@ -51,7 +51,7 @@ async function tryEntry(archive: string) {
   const path = listing.querySelector('.odr-files-name a[href]')?.getAttribute('href');
   if (!path) throw new Error('the archive lists no entry');
   // No script reaches into the frame, so this says what its page would say.
-  const data = { odrViewer: true, type: 'entry', path, save: false, name: '' };
+  const data = JSON.stringify({ type: 'linkPress', detail: { kind: 'entry', href: path, save: false, name: null } });
   window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data }));
   const name = baseName(path);
   await shown(name);

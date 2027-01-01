@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { isTurned } from '../../src/viewer/picture';
+import { heightFor, isTurned, typeOf } from '../../src/viewer/picture';
 
 const u16 = (n: number, little = false) => (little ? [n & 255, n >> 8] : [n >> 8, n & 255]);
 const u32 = (n: number, little = false) => (little ? [...u16(n & 0xffff, true), ...u16(n >>> 16, true)] : [...u16(n >>> 16), ...u16(n & 0xffff)]);
@@ -47,4 +47,17 @@ test('a file that is cut short is no error', async () => {
   for (let length = 0; length < 40; length++) {
     expect(await isTurned(new File([whole.slice(0, length)], 'cut.jpg'))).toBe(false);
   }
+});
+
+test('the bytes say the type, not the name', async () => {
+  expect(await typeOf(new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'a.png', { type: 'image/png' }))).toBe('image/jpeg');
+  expect(await typeOf(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])], 'a.jpg'))).toBe('image/png');
+  expect(await typeOf(new File(['GIF89a..'], 'a'))).toBe('image/gif');
+  expect(await typeOf(new File(['RIFF....WEBP'], 'a.png', { type: 'image/png' }))).toBeNull();
+});
+
+test('only a tall picture gets a height', () => {
+  expect(heightFor(1080, 2400)).toBe('16cm');
+  expect(heightFor(200, 300)).toBeUndefined();
+  expect(heightFor(4000, 3000)).toBeUndefined();
 });

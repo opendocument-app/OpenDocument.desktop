@@ -24,8 +24,6 @@ export interface InsertHost {
   /** The focus goes to the page, unless another document is in use. */
   focusPage(): void;
   pen(): { color: string; width: string };
-  /** Another tool is armed now. */
-  armed(): void;
   say(message: string): void;
 }
 
@@ -56,20 +54,18 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
     for (const b of drawBtns) b.setAttribute('aria-pressed', String(b.dataset.viewerDraw === armedTool));
   }
 
-  /* The page does not say which tool is armed, so it is asked after each press. */
+  /* The page says by itself that another tool is armed, and before it answers. */
   async function arm(tool: DrawingTool | null) {
     if (tool === 'pen') frame.call('editing.setPen', host.pen());
-    frame.call('editing.setTool', tool);
-    show(await frame.ask('editing.getTool').catch(() => null));
-    host.armed();
+    await frame.ask('editing.setTool', tool);
   }
 
-  /* Runs `insert` if the text has a caret to put something at. If not, the pen
-     goes down, as it takes the caret away, and a message asks for one. A slide
-     and a drawing take a picture without a caret. */
+  /* Runs `insert` if the text has, or had, a caret to put something at. If not,
+     the pen goes down, and a message asks for one. A slide and a drawing take a
+     picture without a caret. */
   async function atTheCaret(what: Insert, insert: () => void) {
     const free = offers.calls.includes('insertSlide') || (offers.isDrawing && what === 'picture');
-    if (!free && !(await frame.hasCaret())) {
+    if (!free && !(await frame.ask('editing.hasCaret'))) {
       if (armedTool) await arm(null);
       say('Put the cursor in the text first.');
       return;
@@ -131,6 +127,8 @@ export function createInsertTools(root: HTMLElement, host: InsertHost) {
       show(null);
       comment.close();
     },
+    /** The page armed another tool, or none. */
+    showArmed: show,
     armPen: () => frame.inTurn(() => arm('pen')),
     armedButton: () => drawBtns.find((b) => b.dataset.viewerDraw === armedTool),
     comment: { isOpen: comment.isOpen, close: comment.close },

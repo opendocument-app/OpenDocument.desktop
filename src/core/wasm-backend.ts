@@ -11,6 +11,7 @@ import {
   type OpenDocument,
   type OpenOptions,
   type Recalculation,
+  type RefusedEdit,
   type Rendered,
   type View,
 } from './backend';
@@ -139,14 +140,11 @@ class WasmDocument implements OpenDocument {
   meta() {
     return this.call<Record<string, unknown>>('meta');
   }
-  isEditable() {
-    return this.call<boolean>('isEditable');
+  editableContent() {
+    return this.call<number>('editableContent');
   }
-  isSavable(encrypted: boolean) {
-    return this.call<boolean>('isSavable', encrypted);
-  }
-  isAnnotatable() {
-    return this.call<boolean>('isAnnotatable');
+  configure(config: HtmlConfig) {
+    return this.call<void>('configure', config);
   }
   listViews() {
     return this.call<View[]>('listViews');
@@ -157,8 +155,8 @@ class WasmDocument implements OpenDocument {
   read(path: string) {
     return this.call<Content>('read', path);
   }
-  edit(operations: string) {
-    return this.call<void>('edit', operations);
+  editFitting(operations: string) {
+    return this.call<RefusedEdit[]>('editFitting', operations);
   }
   recalculate() {
     return this.call<Recalculation>('recalculate');
