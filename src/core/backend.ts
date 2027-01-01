@@ -11,6 +11,7 @@ import type {
   FileTypeInfo,
   HtmlConfig,
   OpenOptions,
+  PdfPermissions,
   Recalculation,
   RefusedEdit,
   Rendered,
@@ -23,6 +24,7 @@ export type {
   FileTypeInfo,
   HtmlConfig,
   OpenOptions,
+  PdfPermissions,
   Recalculation,
   RefusedEdit,
   Rendered,
@@ -70,6 +72,8 @@ export interface OpenDocument {
   meta(): Promise<Record<string, unknown>>;
   /** What of it can be changed and written back, as an `EditableContent`. */
   editableContent(): Promise<number>;
+  /** What an encrypted pdf allows; null for a pdf without an encryption. */
+  permissions(): Promise<PdfPermissions | null>;
   /** Renders with `config` from now on, in place of the options it opened with.
       The edits stay. */
   configure(config: HtmlConfig): Promise<void>;

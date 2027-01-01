@@ -19,6 +19,7 @@ const DOCUMENT_CALLS = [
   'decrypt',
   'meta',
   'editableContent',
+  'permissions',
   'configure',
   'listViews',
   'render',

@@ -10,6 +10,7 @@ import {
   type HtmlConfig,
   type OpenDocument,
   type OpenOptions,
+  type PdfPermissions,
   type Recalculation,
   type RefusedEdit,
   type Rendered,
@@ -142,6 +143,9 @@ class WasmDocument implements OpenDocument {
   }
   editableContent() {
     return this.call<number>('editableContent');
+  }
+  permissions() {
+    return this.call<PdfPermissions | null>('permissions');
   }
   configure(config: HtmlConfig) {
     return this.call<void>('configure', config);

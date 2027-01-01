@@ -1,0 +1,1 @@
+- A PDF that does not allow printing is no longer printed
