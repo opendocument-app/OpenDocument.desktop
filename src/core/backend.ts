@@ -12,6 +12,7 @@ import type {
   HtmlConfig,
   OpenOptions,
   Recalculation,
+  RefusedEdit,
   Rendered,
   View,
 } from '@opendocument/odr-core';
@@ -23,6 +24,7 @@ export type {
   HtmlConfig,
   OpenOptions,
   Recalculation,
+  RefusedEdit,
   Rendered,
   View,
 };
@@ -66,16 +68,20 @@ export interface OpenDocument {
   /** What the document is now: after a decrypt, the type inside. Has
       `documentType`, such as `spreadsheet`, for a document file. */
   meta(): Promise<Record<string, unknown>>;
-  isEditable(): Promise<boolean>;
-  isSavable(encrypted: boolean): Promise<boolean>;
-  isAnnotatable(): Promise<boolean>;
+  /** What of it can be changed and written back, as an `EditableContent`. */
+  editableContent(): Promise<number>;
+  /** Renders with `config` from now on, in place of the options it opened with.
+      The edits stay. */
+  configure(config: HtmlConfig): Promise<void>;
   listViews(): Promise<View[]>;
   render(index: number): Promise<Rendered>;
   /** A file inside the document by its path, such as an entry of an archive.
       Throws `FileNotFound` for a path it does not hold. */
   read(path: string): Promise<Content>;
-  /** Applies the operation log of the rendered page, a JSON string. */
-  edit(operations: string): Promise<void>;
+  /** Applies the operation log of the rendered page, a JSON string, and gives
+      the operations it left out. A refused one that only sets a property or a
+      cell is left out alone, and any other with all that follow. */
+  editFitting(operations: string): Promise<RefusedEdit[]>;
   recalculate(): Promise<Recalculation>;
   /** The file with its edits, encrypted where there is a password. */
   save(password: string | null): Promise<Uint8Array>;

@@ -216,8 +216,14 @@ export function createParts(root: HTMLElement, signal: AbortSignal, host: PartsH
   }
 
   async function listSlides(): Promise<Part[]> {
-    const count = pictures?.views.length || (await page.ask('getPageCount').catch(() => 0));
-    return Array.from({ length: count }, (_, i) => ({ key: `${i}`, picture: i, ...sizeOf(i, 2), turn: 0, own: true }));
+    const slides = await page.ask('getPages').catch(() => []);
+    return slides.map(({ id, width, height }, i) => ({
+      key: `${id ?? i}`,
+      picture: i,
+      ...(width && height ? { width, height } : sizeOf(i, 2)),
+      turn: 0,
+      own: true,
+    }));
   }
 
   async function listPages(): Promise<Part[]> {

@@ -10,7 +10,7 @@ import { NO_OFFERS, type EditOffers } from './edit-offers';
 import { createFormatTools } from './format-tools';
 import { createInsertTools } from './insert-tools';
 import { createMarkTools } from './mark-tools';
-import type { AnnotationTool, SelectionStyle } from './page';
+import type { AnnotationTool, DrawingTool, SelectionStyle } from './page';
 import { createStripLayout } from './strip-layout';
 import { createStructureTools } from './structure-tools';
 
@@ -46,7 +46,6 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
     frame,
     focusPage,
     pen: () => ({ color: colours.colourOf('pen'), width: `${INK_WIDTH}pt` }),
-    armed: layOut,
     say,
   });
 
@@ -69,6 +68,7 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
   function showSelection(style: SelectionStyle) {
     styles.showSelection(style);
     colours.showSelection(style);
+    if (structure.showSelection(style)) layOut();
   }
 
   return {
@@ -87,20 +87,20 @@ export function createEditStrip(root: HTMLElement, signal: AbortSignal, { frame,
     reset() {
       offer(NO_OFFERS);
       showSelection({});
-      structure.showInTable(false);
       marks.showArmed(null);
       marks.closeSignature();
       layout.reset();
     },
 
     showSelection,
-    showInTable(inside: boolean) {
-      structure.showInTable(inside);
-      layOut();
-    },
     /** The page armed another tool for marks, or none. */
     showArmed(tool: AnnotationTool | null) {
       marks.showArmed(tool);
+      layOut();
+    },
+    /** The page armed the pen or the eraser, or none. */
+    showDrawing(tool: DrawingTool | null) {
+      inserts.showArmed(tool);
       layOut();
     },
     disarmMarks: marks.disarm,

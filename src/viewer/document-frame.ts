@@ -27,11 +27,6 @@ export interface FrameEvents {
   find(): void;
   /** Ctrl+Tab, and back with Shift. */
   next(step: 1 | -1): void;
-  /** The caret went into a table of a text, or out of it. */
-  table(inside: boolean): void;
-  link(href: string): void;
-  /** An entry of an archive, to open or to save as `name`. */
-  entry(path: string, save: boolean, name: string): void;
 }
 
 interface Answer {
@@ -54,6 +49,8 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
   /** Answers the page owes, by the id of the question. */
   const asks = new Map<number, (answer: Answer) => void>();
   let nextAsk = 1;
+  /** The questions whose answer is the changes of the page. */
+  const takes = new Set<number>();
 
   /* `*` because the frame has no origin to name. */
   function post(message: Record<string, unknown>) {
@@ -62,9 +59,8 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
 
   /* A page that never answers fails the question, rather than hanging the
      button that waits on it. */
-  function question<T>(message: Record<string, unknown>): Promise<T> {
+  function question<T>(message: Record<string, unknown>, id = nextAsk++): Promise<T> {
     return new Promise((resolve, reject) => {
-      const id = nextAsk++;
       const timer = window.setTimeout(() => {
         asks.delete(id);
         reject(new Error('The document did not answer.'));
@@ -79,12 +75,13 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
   }
 
   function answered({ id, value, error }: Record<string, unknown>) {
+    // Not left to who asked: the question can be over by now, and the page does
+    // not have the changes any more.
+    if (takes.delete(id as number) && error === undefined) on.taken(value as string);
     const settle = asks.get(id as number);
     asks.delete(id as number);
     settle?.({ value, error: error as string | undefined });
   }
-
-  const toBridge = (type: string, more: Record<string, unknown> = {}) => ({ odrViewer: true, type, ...more });
 
   function hearRenderer(message: string) {
     let said: PageEvent | { type: 'answer'; detail: Record<string, unknown> } | null;
@@ -105,14 +102,6 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
         // overscroll. On the element, so the document stays as it was written.
         if (typeof m.color === 'string' && m.color && !/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(m.color)) current!.style.background = m.color;
         break;
-      case 'answer':
-        answered(m);
-        break;
-      case 'taken':
-        // Not left to who asked: the question can be over by now.
-        on.taken(m.value as string);
-        answered(m);
-        break;
       case 'focus':
         on.focus();
         break;
@@ -127,17 +116,6 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
         break;
       case 'next':
         on.next(m.step === -1 ? -1 : 1);
-        break;
-      case 'table':
-        on.table(m.inside === true);
-        break;
-      case 'link':
-        if (typeof m.href === 'string') on.link(m.href);
-        break;
-      case 'entry':
-        if (typeof m.path === 'string' && m.path) {
-          on.entry(m.path, m.save === true, typeof m.name === 'string' ? m.name : '');
-        }
         break;
     }
   }
@@ -181,6 +159,7 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
     clear() {
       for (const settle of asks.values()) settle({ error: 'The document was closed.' });
       asks.clear();
+      takes.clear();
       box.replaceChildren();
       current = null;
     },
@@ -206,13 +185,10 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
     },
 
     /** Has the page hand its changes over, as `taken`, and start a new log. */
-    takeChanges: (): Promise<unknown> => question(toBridge('take')),
-    /** Closes the cell that is typed in, which makes it a change. */
-    closeCell: () => post(toBridge('closeCell')),
-    /** Whether a stroke or a composition is under way. */
-    isBusy: (): Promise<boolean> => question(toBridge('busy')),
-    hasCaret: (): Promise<boolean> => question(toBridge('hasCaret')),
-    /** Puts the focus on an entry in the list of an archive. */
-    focusEntry: (path: string) => post(toBridge('focusEntry', { path })),
+    takeChanges(): Promise<unknown> {
+      const id = nextAsk++;
+      takes.add(id);
+      return question({ call: 'editing.takeOperations' }, id);
+    },
   };
 }

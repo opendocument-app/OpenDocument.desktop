@@ -41,7 +41,6 @@ import {
 import { createOpeningPanel } from './opening-panel';
 import type { PageCapabilities, PageEvent, ReadingPosition } from './page';
 import { createParts } from './parts';
-import { printMarkup } from './print-markup';
 import { createSaving } from './saving';
 import { createSearch } from './search';
 import { createSession, sameStamp, type Rendered, type Session, type Source } from './session';
@@ -187,11 +186,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     escape: closeTopmost,
     find: () => search.open(),
     next: (step) => pane.onNext(step),
-    table: (inside) => strip.showInTable(inside),
-    link: platform.openLink,
-    entry(path, save, name) {
-      if (session?.opened.archive) void openEntry(path, save, name);
-    },
   });
   const { call, ask, inTurn } = frame;
 
@@ -215,9 +209,9 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   });
 
   const sheetTabs = createSheetTabs(root, signal, {
-    turnTo: turnToSheet,
+    turnTo: (index) => call('setPage', index),
     select(index) {
-      turnToSheet(index);
+      call('setPage', index);
       state.index = index;
       showSheetCut();
       paintSheetTabs();
@@ -275,7 +269,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     files: platform,
     keeper,
     isDirty,
-    isBusy: () => frame.isBusy().catch(() => true),
+    isBusy: () => ask('getActivity').then(({ composing, pressed }) => composing || pressed, () => true),
     snapshot,
     say,
     saveCopy: () => void saving.save(true),
@@ -347,9 +341,10 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     session?.changes.tellRefused();
   }
 
-  function onStale(count: number) {
+  /* The page tells it for each sheet alone. A csv has no names. */
+  function onStale(sheet: number, count: number) {
     if (count) session?.changes.reportStale();
-    cellNotes.showStale(count);
+    cellNotes.showStale(state.sheets[sheet] ?? '', count);
   }
 
   let saidDirty = false;
@@ -406,12 +401,6 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   function paintSheetTabs() {
     const { offers, sheets, index, editing } = state;
     sheetTabs.paint(offers.isSheet ? { names: sheets, current: index, changeable: editing && takesSheets() } : null);
-  }
-
-  /* A cell still open is taken first: its editor would stay over the other sheet. */
-  function turnToSheet(index: number) {
-    frame.closeCell();
-    call('setPage', index);
   }
 
   function setMode(on: boolean) {
@@ -490,7 +479,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     textScale.close();
     parts.close();
     say(null);
-    cellNotes.showStale(0);
+    cellNotes.clearStale();
     upBtn.hidden = true;
     zoom.show(null);
     cellNotes.showCut(undefined);
@@ -505,8 +494,8 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (session !== mine || (ready && !(await ready()))) return;
     state.resume.editing ||= state.editing;
     Object.assign(state, { sheets, cuts, editing: false, canUndo: false, canRedo: false });
-    strip.showInTable(false);
-    cellNotes.showStale(0);
+    strip.showSelection({});
+    cellNotes.clearStale();
     mine.changes.rendered();
     showSheetCut();
     paintChrome();
@@ -564,11 +553,12 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     const { rights, resume } = state;
     const editing = rights.edit && page.editing?.editable ? page.editing : null;
     const calls = editing?.gestures ?? [];
-    const [zoomNow, shown, scale, slideLayouts] = await Promise.all([
+    const [zoomNow, shown, scale, slideLayouts, usualLayout] = await Promise.all([
       ask('getZoom').catch(() => 1),
       session?.opened.partKind === 'sheet' ? ask('getPage').catch(() => 0) : 0,
       page.textScale ? ask('getTextScale').catch(() => null) : null,
       calls.includes('insertSlide') ? ask('editing.slideLayouts').catch(() => []) : [],
+      calls.includes('insertSlide') ? ask('editing.usualSlideLayout').catch(() => null) : null,
     ]);
     if (!stays()) return;
 
@@ -583,6 +573,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       formats: calls.includes('format') ? editing!.formats : [],
       isSheet: page.sheets,
       slideLayouts,
+      usualLayout: usualLayout ?? 0,
       isDrawing: session?.opened.isDrawing === true,
       marks: mark,
     };
@@ -600,13 +591,14 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     if (resume.position) call('setPosition', resume.position);
     if (resume.entry !== null) {
       frame.focus();
-      frame.focusEntry(resume.entry);
+      call('focusEntry', resume.entry);
     }
   }
 
   function takeSheetNames(names: string[]) {
     if (!names.length) return;
     state.sheets = names;
+    cellNotes.keepSheets(names);
     showSheetCut();
     paintChrome();
     if (session?.opened.partKind === 'sheet') void parts.refresh();
@@ -658,7 +650,14 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
         strip.showArmed(detail.tool);
         break;
       case 'cellsStale':
-        onStale(detail.cells.length);
+        onStale(detail.sheet, detail.cells.length);
+        break;
+      case 'drawingToolChange':
+        strip.showDrawing(detail.tool);
+        break;
+      case 'linkPress':
+        if (detail.kind === 'link') platform.openLink(detail.href);
+        else if (session?.opened.archive) void openEntry(detail.href, detail.save, detail.name ?? '');
         break;
       case 'selectionChange':
         strip.showSelection(detail);
@@ -841,19 +840,22 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   /* Prints the view on screen, of a workbook the sheet shown. */
   async function print() {
     const mine = session;
-    if (!mine) return;
+    // A print takes the engine's document for itself.
+    if (!mine || busy) return;
     const { changes, opened } = mine;
-    const { name, bytes: file } = mine.source();
+    const { name } = mine.source();
+    const sheet = opened.partKind === 'sheet' ? state.sheets[state.index] : undefined;
     say(null);
     try {
-      const bytes = isDirty() || !file ? (await saving.alone(() => collect(mine))).bytes : file.slice();
-      if (changes.hasRefused()) {
-        await renderAgain().catch((e) => console.warn(e));
-        // else the new page says it, once it is ready
-        if (changes.isBehind()) showRefused();
-      }
-      const sheet = opened.partKind === 'sheet' ? state.sheets[state.index] : undefined;
-      const html = await printMarkup(backend, bytes, { name, password: opened.password, sheet });
+      const html = await saving.alone(async () => {
+        const markup = await mine.print(backend, state.rights.mark, state.offers.isSheet, sheet);
+        if (changes.hasRefused()) {
+          await renderAgain().catch((e) => console.warn(e));
+          // else the new page says it, once it is ready
+          if (changes.isBehind()) showRefused();
+        }
+        return markup;
+      });
       await platform.startPrint(name, html);
     } catch (e) {
       if (session === mine) say(`${name} could not be printed: ${errorText(e)}`);

@@ -10,8 +10,6 @@ const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif'];
 const PICTURE_BYTES = 10 * 1024 * 1024;
 /** The longest side of a picture drawn anew, in pixels. */
 const REDRAWN_SIDE = 4096;
-/** The longest side a new picture gets, in centimetres. */
-const PICTURE_SIDE = 12;
 
 /** Whether a JPEG lies on its side with an EXIF note to turn it. The browser
     follows the note, but office suites do not. */
@@ -38,8 +36,8 @@ export async function isTurned(file: File) {
   return false;
 }
 
-/* A picked picture as `odr.editing.insertImage` takes it: base64, and a size
-   on the page, its own at 96 dpi unless that is too large. */
+/* A picked picture as `odr.editing.insertImage` takes it. The page gives it its
+   size. */
 export async function pictureOf(file: File): Promise<InsertImageRequest> {
   const turned = await isTurned(file);
   const bitmap = await createImageBitmap(file);
@@ -76,13 +74,5 @@ export async function pictureOf(file: File): Promise<InsertImageRequest> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
-  const cm = (pixels: number) => (pixels / 96) * 2.54;
-  const fit = Math.min(1, PICTURE_SIDE / cm(Math.max(width, height)));
-  const length = (pixels: number) => `${Math.max(0.01, cm(pixels) * fit).toFixed(2)}cm`;
-  return {
-    data: url.slice(url.indexOf(',') + 1),
-    type: blob.type as InsertImageRequest['type'],
-    width: length(width),
-    height: length(height),
-  };
+  return { data: url.slice(url.indexOf(',') + 1), type: blob.type as InsertImageRequest['type'] };
 }

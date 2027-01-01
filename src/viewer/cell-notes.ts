@@ -10,6 +10,16 @@ export function createCellNotes(root: HTMLElement) {
   const cutNote = find('cut');
   const staleNote = find('stale');
 
+  /** The cells that wait for a save, by the name of their sheet. */
+  const stale = new Map<string, number>();
+
+  function paintStale() {
+    const count = [...stale.values()].reduce((sum, n) => sum + n, 0);
+    staleNote.hidden = count === 0;
+    if (!count) return;
+    staleNote.textContent = `${count} formula ${count === 1 ? 'cell shows a result' : 'cells show results'} that the app could not compute after your edit. A save computes ${count === 1 ? 'it' : 'them'} again.`;
+  }
+
   return {
     /** What the markup leaves out of the sheet, if it does. */
     showCut(cut: View['sheetCut']) {
@@ -25,14 +35,20 @@ export function createCellNotes(root: HTMLElement) {
       if (cutNote.hidden) return;
       cutNote.textContent = `This sheet is too large to show completely. The app shows ${parts.join(' and ')}. The rest stays in the file.`;
     },
-    /** How many cells wait for a save to compute them. */
-    showStale(count: number) {
-      if (!count) {
-        staleNote.hidden = true;
-        return;
-      }
-      staleNote.textContent = `${count} formula ${count === 1 ? 'cell shows a result' : 'cells show results'} that the app could not compute after your edit. A save computes ${count === 1 ? 'it' : 'them'} again.`;
-      staleNote.hidden = false;
+    /** How many cells of a sheet wait for a save to compute them. */
+    showStale(sheet: string, count: number) {
+      stale.set(sheet, count);
+      paintStale();
+    },
+    /** The workbook has these sheets now. */
+    keepSheets(names: string[]) {
+      const gone = [...stale.keys()].filter((name) => !names.includes(name));
+      for (const name of gone) stale.delete(name);
+      if (gone.length) paintStale();
+    },
+    clearStale() {
+      stale.clear();
+      paintStale();
     },
     /** What a save could not compute either. Without any, the note stays as it is. */
     showUncomputed(recalc: Recalculation | null) {

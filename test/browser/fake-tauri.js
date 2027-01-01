@@ -16,6 +16,10 @@ export function fakeTauri(files) {
     answer: 'Cancel',
     questions: 0,
     writes: [],
+    /** The markup of each print. */
+    prints: [],
+    /** The links that went to the browser of the system. */
+    links: [],
     title: '',
     emit(event, payload) {
       for (const l of listeners) if (l.event === event) callbacks[l.handler]({ event, payload, id: 0 });
@@ -39,6 +43,8 @@ export function fakeTauri(files) {
     list_checkpoints: () => [],
     hold_checkpoint: () => true,
     read_file: ({ path }) => fake.disk[path].bytes.slice().buffer,
+    start_print: ({ html }) => void fake.prints.push(html),
+    'plugin:opener|open_url': ({ url }) => void fake.links.push(url),
     file_stamp: ({ path }) => {
       const file = fake.disk[path];
       return file ? { size: file.bytes.length, modified: file.modified } : null;

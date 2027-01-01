@@ -257,7 +257,7 @@ export function startPrint(title: string, html: string) {
   return invoke('start_print', { title, html });
 }
 
-const LINK_SCHEMES = /^(https?|mailto):/i;
+const LINK_SCHEMES = /^(https?|mailto|tel):/i;
 
 /** Opens a link of a document in the browser of the system. */
 export function openLink(href: string) {

@@ -4,19 +4,10 @@
 import { controlsOf, keepFocus } from './controls';
 import type { DocumentFrame } from './document-frame';
 import { NO_OFFERS, type EditOffers } from './edit-offers';
+import type { SelectionStyle } from './page';
 
 type CellEdit = 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns' | 'removeTable';
 type SlideEdit = 'insertSlide' | 'removeSlide' | 'moveSlide' | 'insertTextBox';
-
-/* The row and column edits of a sheet, as the table of a text takes them at
-   the caret's cell. */
-const TABLE_EDITS = {
-  insertRows: 'insertTableRow',
-  deleteRows: 'removeTableRow',
-  insertColumns: 'insertTableColumn',
-  deleteColumns: 'removeTableColumn',
-  removeTable: 'removeTable',
-} as const;
 
 export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: DocumentFrame) {
   const { find, all } = controlsOf(root);
@@ -34,23 +25,20 @@ export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: D
   /* In a text, the rows and columns are those of the table the caret is in. */
   function paintCells() {
     const { calls, isSheet } = offers;
-    cellGroup.hidden = !(isSheet ? calls.includes('insertRows') : inTable && calls.length > 0);
+    cellGroup.hidden = !(isSheet ? calls.includes('insertRows') : inTable);
   }
 
   /* The layouts of the open presentation, in the order `insertSlide` counts
      them. The one picked stays picked while the document is open; a new one
-     starts on Title and Content, where it has one. */
-  function paintLayouts(names: string[]) {
+     starts on the usual one. */
+  function paintLayouts(names: string[], usual: number) {
     const picked = layoutSelect.value;
     layoutSelect.replaceChildren(...names.map((name, i) => new Option(name, String(i))));
-    const fallback = Math.max(0, names.indexOf('Title and Content'));
-    layoutSelect.value = picked && Number(picked) < names.length ? picked : String(fallback);
+    layoutSelect.value = picked && Number(picked) < names.length ? picked : String(usual);
   }
 
   function editCells(edit: CellEdit, where: string | undefined) {
-    if (!offers.isSheet || edit === 'removeTable') {
-      call(`editing.${TABLE_EDITS[edit]}`, { after: where === 'below' || where === 'right' });
-    } else if (edit === 'insertRows') {
+    if (edit === 'insertRows') {
       call('editing.insertRows', where as 'above' | 'below');
     } else if (edit === 'insertColumns') {
       call('editing.insertColumns', where as 'left' | 'right');
@@ -85,16 +73,19 @@ export function createStructureTools(root: HTMLElement, { call, ask, inTurn }: D
   return {
     offer(next: EditOffers) {
       offers = next;
-      const { calls, isSheet, slideLayouts } = offers;
+      const { calls, isSheet, slideLayouts, usualLayout } = offers;
       for (const b of cellBtns) if (b.dataset.viewerStructureCall === 'removeTable') b.hidden = isSheet;
       paintCells();
       slideGroup.hidden = !(slideLayouts.length > 0 || calls.includes('insertTextBox'));
       for (const el of slideOnly) el.hidden = slideLayouts.length === 0;
-      paintLayouts(slideLayouts);
+      paintLayouts(slideLayouts, usualLayout);
     },
-    showInTable(inside: boolean) {
-      inTable = inside;
+    /** True where that shows or hides some of them. */
+    showSelection({ table }: SelectionStyle) {
+      if (Boolean(table) === inTable) return false;
+      inTable = !inTable;
       paintCells();
+      return true;
     },
     slideLayout,
   };

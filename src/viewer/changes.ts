@@ -8,11 +8,11 @@
   marks of a pdf stay in the page, which gives all of them each time.
 */
 import type { OpenDocument, Recalculation } from '../core/backend';
-import { applyLog, isHalfDone, opsOf, type SheetOp } from './apply-log';
+import { applyLog, opsOf, type SheetOp } from './apply-log';
 import type { DocumentFrame } from './document-frame';
 
 export interface ChangesHost {
-  page: Pick<DocumentFrame, 'ask' | 'closeCell' | 'takeChanges'>;
+  page: Pick<DocumentFrame, 'ask' | 'takeChanges'>;
   /** The page can have a cell open, whose text is no reported edit yet. */
   editing(): boolean;
   /** The page counts its changes no more, so the save has to come through. */
@@ -61,8 +61,6 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
   let behind = false;
   /** The engine refused edits, and the user has not read so yet. */
   let refused = false;
-  /** Why the engine has only half of a log. No save can go on from there. */
-  let halfDone: unknown = null;
 
   const dirty = () => inPage || unsaved || marked || waiting.length > 0 || restored;
 
@@ -83,19 +81,12 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
   /* Puts the edits of the page into the engine, and gives those it took. After
      this the two agree, and the log of the page starts again. */
   async function applyTo(doc: OpenDocument) {
-    if (halfDone) throw halfDone;
     await takeFromPage();
     const ops: SheetOp[] = [];
     while (waiting.length) {
       unsaved = true;
       const [log] = waiting;
-      let kept: SheetOp[];
-      try {
-        kept = await applyLog(doc, log);
-      } catch (e) {
-        if (isHalfDone(e)) halfDone = e;
-        throw e;
-      }
+      const kept = await applyLog(doc, log);
       // Whole: a replay drops the same edits again, and gives the same ids.
       applied.push(log);
       waiting.shift();
@@ -121,10 +112,16 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
     return stale || sheets.size > 1 || ops.some((o) => o.op.endsWith('Sheet'));
   }
 
-  async function collectEdits(doc: OpenDocument, cells: boolean, password: string | null): Promise<Collected> {
+  /* Brings the engine up to the page, and gives what it computed. */
+  async function applyEdits(doc: OpenDocument, cells: boolean) {
     const ops = await applyTo(doc);
     const recalc = cells ? await doc.recalculate() : null;
     if (recalc && changedElsewhere(ops, recalc)) behind = true;
+    return recalc;
+  }
+
+  async function collectEdits(doc: OpenDocument, cells: boolean, password: string | null): Promise<Collected> {
+    const recalc = await applyEdits(doc, cells);
     return {
       bytes: await doc.save(password),
       recalc,
@@ -180,6 +177,7 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
       inPage = stale = behind = false;
     },
 
+    applyEdits,
     collectEdits,
     collectMarks,
 
@@ -194,11 +192,9 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
         return { logs: [...applied, ...waiting, ...(log ? [log] : [])], applied: applied.length };
       }
     },
-    /** Whether the page has edits that it did not hand over. It takes what a
-        cell holds only as the cell closes, so that comes first. True without an
-        answer. */
+    /** Whether the page has edits that it did not hand over, also in a cell that
+        is still open. True without an answer. */
     async pageHasEdits() {
-      page.closeCell();
       const log = await page.ask('editing.getOperations').catch(() => null);
       return log === null || opsOf(log).length > 0;
     },

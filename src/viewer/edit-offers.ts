@@ -15,6 +15,8 @@ export interface EditOffers {
   isSheet: boolean;
   /** The layouts a new slide starts from; a presentation has some. */
   slideLayouts: string[];
+  /** The index of the one a new slide usually has. */
+  usualLayout: number;
   /** A drawing takes a picture without a caret. */
   isDrawing: boolean;
   /** A pdf takes marks. */
@@ -26,6 +28,7 @@ export const NO_OFFERS: EditOffers = {
   formats: [],
   isSheet: false,
   slideLayouts: [],
+  usualLayout: 0,
   isDrawing: false,
   marks: false,
 };
