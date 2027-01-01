@@ -367,6 +367,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     // beside Save.
     presentBtn.classList.toggle('max-sm:hidden', editing);
     textScale.setCompact(editing);
+    printBtn.hidden = !rights.print;
     printBtn.classList.toggle('max-sm:hidden', !saveBtn.hidden);
 
     history.hidden = !editing;
@@ -567,6 +568,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
       edit: editing !== null,
       mark,
       present: rights.present && page.presentation,
+      print: rights.print,
     };
     state.offers = {
       calls,
@@ -842,6 +844,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
     const mine = session;
     // A print takes the engine's document for itself.
     if (!mine || busy) return;
+    if (!state.rights.print) return say('This PDF does not allow printing.', 'warn');
     const { changes, opened } = mine;
     const { name } = mine.source();
     const sheet = opened.partKind === 'sheet' ? state.sheets[state.index] : undefined;

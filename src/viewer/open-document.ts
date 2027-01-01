@@ -26,9 +26,11 @@ export interface Rights {
   mark: boolean;
   /** It has a slide show. */
   present: boolean;
+  /** False for a pdf that refuses a print. */
+  print: boolean;
 }
 
-export const NO_RIGHTS: Rights = { edit: false, mark: false, present: false };
+export const NO_RIGHTS: Rights = { edit: false, mark: false, present: false, print: false };
 
 export interface OpenedDocument {
   doc: OpenDocument;
@@ -201,7 +203,9 @@ export async function openDocument(
     const documentType = (await doc.meta().catch(() => ({}) as Record<string, unknown>)).documentType;
     const present = documentType === 'presentation';
     const pages = Boolean(info?.capabilities?.annotate);
-    const rights = { ...(await rightsOf(engine, doc)), present };
+    const allowed = pages ? await doc.permissions().catch(() => null) : null;
+    const print = !allowed || allowed.print || allowed.printHighQuality;
+    const rights = { ...(await rightsOf(engine, doc)), present, print };
     signal.throwIfAborted();
     return {
       doc,
