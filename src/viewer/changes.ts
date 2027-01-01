@@ -12,7 +12,7 @@ import { applyLog, opsOf, type SheetOp } from './apply-log';
 import type { DocumentFrame } from './document-frame';
 
 export interface ChangesHost {
-  page: Pick<DocumentFrame, 'ask' | 'takeChanges'>;
+  page: Pick<DocumentFrame, 'ask' | 'closeCell' | 'takeChanges'>;
   /** The page can have a cell open, whose text is no reported edit yet. */
   editing(): boolean;
   /** The page counts its changes no more, so the save has to come through. */
@@ -195,6 +195,7 @@ export function createChanges({ page, editing, handedOver }: ChangesHost) {
     /** Whether the page has edits that it did not hand over, also in a cell that
         is still open. True without an answer. */
     async pageHasEdits() {
+      page.closeCell();
       const log = await page.ask('editing.getOperations').catch(() => null);
       return log === null || opsOf(log).length > 0;
     },

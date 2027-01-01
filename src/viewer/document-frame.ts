@@ -83,6 +83,9 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
     settle?.({ value, error: error as string | undefined });
   }
 
+  /** Closes the cell that is typed in, which makes it a change or says why not. */
+  const closeCell = () => post({ odrViewer: true, type: 'closeCell' });
+
   function hearRenderer(message: string) {
     let said: PageEvent | { type: 'answer'; detail: Record<string, unknown> } | null;
     try {
@@ -184,10 +187,12 @@ export function createDocumentFrame(box: HTMLElement, signal: AbortSignal, on: F
       };
     },
 
+    closeCell,
     /** Has the page hand its changes over, as `taken`, and start a new log. */
     takeChanges(): Promise<unknown> {
       const id = nextAsk++;
       takes.add(id);
+      closeCell();
       return question({ call: 'editing.takeOperations' }, id);
     },
   };

@@ -598,7 +598,7 @@ export function mountViewer({ root, backend, keeper, pane }: ViewerOptions) {
   function takeSheetNames(names: string[]) {
     if (!names.length) return;
     state.sheets = names;
-    cellNotes.keepSheets(names);
+    cellNotes.showSheets(names);
     showSheetCut();
     paintChrome();
     if (session?.opened.partKind === 'sheet') void parts.refresh();

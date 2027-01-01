@@ -1,7 +1,7 @@
 - The headers and footers of a Word document show on its pages
 - Slide shows play more transitions, such as iris, wheel and wedge
 - An edit in one sheet marks the results on other sheets that it makes outdated
-- A picture goes in at its own size, no wider than the text
+- A picture goes in at its own size, no wider than the text, also where its file has the ending of another type
 - Pictures, tables and comments go to the last place of the cursor, also after you used a control of the window
 - While you edit, a click on a link places the cursor. Ctrl or Cmd with the click opens the link
 - Links with a phone number open

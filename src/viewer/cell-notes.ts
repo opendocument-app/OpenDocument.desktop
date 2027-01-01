@@ -12,9 +12,12 @@ export function createCellNotes(root: HTMLElement) {
 
   /** The cells that wait for a save, by the name of their sheet. */
   const stale = new Map<string, number>();
+  /** The sheets of the workbook; null before an edit could change them. */
+  let sheets: string[] | null = null;
 
   function paintStale() {
-    const count = [...stale.values()].reduce((sum, n) => sum + n, 0);
+    let count = 0;
+    for (const [name, cells] of stale) if (!sheets || sheets.includes(name)) count += cells;
     staleNote.hidden = count === 0;
     if (!count) return;
     staleNote.textContent = `${count} formula ${count === 1 ? 'cell shows a result' : 'cells show results'} that the app could not compute after your edit. A save computes ${count === 1 ? 'it' : 'them'} again.`;
@@ -40,13 +43,14 @@ export function createCellNotes(root: HTMLElement) {
       stale.set(sheet, count);
       paintStale();
     },
-    /** The workbook has these sheets now. */
-    keepSheets(names: string[]) {
-      const gone = [...stale.keys()].filter((name) => !names.includes(name));
-      for (const name of gone) stale.delete(name);
-      if (gone.length) paintStale();
+    /** The workbook has these sheets now. An undo can bring one back, and the
+        page does not tell its cells again, so those of a deleted one stay known. */
+    showSheets(names: string[]) {
+      sheets = names;
+      if (stale.size) paintStale();
     },
     clearStale() {
+      sheets = null;
       stale.clear();
       paintStale();
     },

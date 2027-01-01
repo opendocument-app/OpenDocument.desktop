@@ -37,6 +37,17 @@
   if (odr.setLinksToHost) odr.setLinksToHost(true);
   if (odr.setPointerZoom) odr.setPointerZoom(true);
 
+  /*
+    The editor of a cell takes its text as it loses the focus, and only then says
+    why it cannot take a formula. A log that is read from an open one leaves the
+    formula out without a word.
+  */
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.odrViewer !== true) return;
+    var active = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (event.data.type === 'closeCell' && active && active.tagName === 'TEXTAREA') active.blur();
+  });
+
   // A press in the document closes what the window has open over it, such as the palette.
   document.addEventListener('pointerdown', function () { post({ type: 'press' }); }, true);
   window.addEventListener('focus', function () { post({ type: 'focus' }); });
